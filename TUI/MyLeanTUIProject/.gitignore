@@ -1,0 +1,39 @@
+# Lean 4 / Lake build artifacts, packages, and local config
+/.lake/
+*.olean
+*.olean.*
+*.ilean
+*.ilean.*
+*.ir
+*.ltar
+*.trace
+*.setup.json
+
+# lean-fmt cache and temporary files
+/.lean-fmt-cache/
+*.lean-fmt-tmp
+*.lean-fmt-tmp-*
+
+# Editors and IDEs
+/.vscode/
+/.idea/
+*.code-workspace
+.direnv/
+
+# OS-generated files (macOS / Windows)
+.DS_Store
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Temporary, backup, log, and crash dump files
+*.swp
+*.swo
+*~
+*.tmp
+*.bak
+*.orig
+*.log
+core
+core.*
