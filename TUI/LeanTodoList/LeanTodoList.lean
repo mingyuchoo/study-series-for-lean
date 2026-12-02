@@ -1,3 +1,2 @@
--- This module serves as the root of the `LeanTodoList` library.
--- Import modules here that should be built as part of the library.
-import LeanTodoList.App
+-- Root of the `LeanTodoList` library: the composition root's pure helpers.
+import LeanTodoList.Cli

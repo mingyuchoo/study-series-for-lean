@@ -1,0 +1,104 @@
+import TodoApplication.Data.Board
+import TodoApplication.Data.LineBuffer
+import TodoApplication.Machine.Keymap
+
+namespace TodoApplication
+
+/-- What the text being typed in the prompt is for. -/
+inductive PromptPurpose where
+  | task (target : EditTarget)
+  | command
+  deriving Repr, BEq, DecidableEq
+
+/-- An open prompt: its purpose and the draft typed so far. -/
+structure Prompt where
+  purpose : PromptPurpose
+  draft : LineBuffer := {}
+  deriving Repr, BEq, DecidableEq
+
+/-- Helix leader key awaiting its second key. -/
+inductive HelixPending where
+  | idle
+  | goto
+  | space
+  deriving Repr, BEq, DecidableEq
+
+/-- States of the Helix keymap. -/
+inductive HelixMode where
+  | normal (pending : HelixPending)
+  | prompt (prompt : Prompt)
+  | help
+  deriving Repr, BEq, DecidableEq
+
+/-- Emacs prefix key awaiting the rest of its chord. -/
+inductive EmacsPrefix where
+  | idle
+  | ctrlX
+  | ctrlC
+  | esc
+  deriving Repr, BEq, DecidableEq
+
+/-- States of the Emacs keymap. `metaArmed` means `ESC` was pressed inside the minibuffer. -/
+inductive EmacsMode where
+  | list (pending : EmacsPrefix)
+  | minibuffer (prompt : Prompt) (metaArmed : Bool)
+  | help
+  deriving Repr, BEq, DecidableEq
+
+/-- The interaction state machine. The active keymap is the outer constructor, so
+combinations such as "Helix goto pending under Emacs" or "a draft outside a prompt"
+cannot be constructed. -/
+inductive Dialogue where
+  | helix (mode : HelixMode)
+  | emacs (mode : EmacsMode)
+  deriving Repr, BEq, DecidableEq
+
+namespace Dialogue
+
+def keymap : Dialogue → Keymap
+  | .helix _ => .helix
+  | .emacs _ => .emacs
+
+/-- The resting state of a keymap: browsing the list with no chord pending. -/
+def browsing : Keymap → Dialogue
+  | .helix => .helix (.normal .idle)
+  | .emacs => .emacs (.list .idle)
+
+/-- A keymap's prompt state holding `prompt`. -/
+def prompting (keymap : Keymap) (prompt : Prompt) : Dialogue :=
+  match keymap with
+  | .helix => .helix (.prompt prompt)
+  | .emacs => .emacs (.minibuffer prompt false)
+
+/-- A keymap's help overlay state. -/
+def helping : Keymap → Dialogue
+  | .helix => .helix .help
+  | .emacs => .emacs .help
+
+/-- The open prompt, if the dialogue is in a prompt state. -/
+def prompt? : Dialogue → Option Prompt
+  | .helix (.prompt prompt) | .emacs (.minibuffer prompt _) => some prompt
+  | _ => none
+
+def isHelp : Dialogue → Bool
+  | .helix .help | .emacs .help => true
+  | _ => false
+
+def isBrowsing : Dialogue → Bool
+  | .helix (.normal _) | .emacs (.list _) => true
+  | _ => false
+
+/-- Whether a multi-key chord is waiting for its next key. -/
+def isChordPending : Dialogue → Bool
+  | .helix (.normal .idle) | .emacs (.list .idle) => false
+  | .helix (.normal _) | .emacs (.list _) => true
+  | .emacs (.minibuffer _ armed) => armed
+  | _ => false
+
+/-- Move to the other keymap: help stays open, anything else returns to browsing. -/
+def withKeymap (d : Dialogue) (keymap : Keymap) : Dialogue :=
+  if d.isHelp then helping keymap else browsing keymap
+
+end Dialogue
+
+end TodoApplication

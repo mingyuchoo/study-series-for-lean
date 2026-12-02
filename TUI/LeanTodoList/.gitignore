@@ -1,5 +1,5 @@
 # Lean 4 / Lake build artifacts, packages, and local config
-/.lake/
+.lake/
 *.olean
 *.olean.*
 *.ilean

@@ -1,7 +1,8 @@
 import Lake
 
-open System Lake DSL
+open Lake DSL
 
+/-- Workspace root and composition root: wires the layer packages into the executable. -/
 package LeanTodoList where
   testDriver := "tests"
   lintDriver := "«lean-fmt»/«lean-fmt»"
@@ -11,18 +12,17 @@ package LeanTodoList where
 
 require «lean-fmt» from git "https://github.com/jcreinhold/lean-fmt"@"v4.36.0-fmt.2"
 
-target tty.o pkg : FilePath := do
-  let oFile := pkg.buildDir / "native" / "tty.o"
-  let srcJob ← inputTextFile <| pkg.dir / "native" / "tty.c"
-  let weakArgs := #["-I", (← getLeanIncludeDir).toString]
-  buildO oFile srcJob weakArgs #["-fPIC", "-O2"]
+require TodoDomain from "packages" / "domain"
 
-extern_lib libtty pkg := do
-  let ffiO ← tty.o.fetch
-  let name := nameToStaticLib "tty"
-  buildStaticLib (pkg.staticLibDir / name) #[ffiO]
+require TodoApplication from "packages" / "application"
+
+require TodoPresentation from "packages" / "presentation"
+
+require TodoInfrastructure from "packages" / "infrastructure"
 
 lean_lib LeanTodoList
+
+lean_lib Tests where globs := #[.submodules `Tests]
 
 @[default_target] lean_exe leantodolist where root := `Main
 

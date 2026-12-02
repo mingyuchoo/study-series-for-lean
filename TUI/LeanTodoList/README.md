@@ -1,16 +1,61 @@
 # LeanTodoList
 
-Lean 4로 구현한 **순수 함수형(TEA) + 최소 POSIX C FFI (`termios`)** 기반 TUI(Terminal User Interface) 프로젝트입니다.  
+Lean 4로 구현한 **순수 함수형 코어 + 최소 POSIX C FFI (`termios`)** 기반, Clean Architecture 워크스페이스 구조의 TUI(Terminal User Interface) 프로젝트입니다.  
 **Helix Editor**와 **Emacs** 두 가지 키바인딩 프로파일을 지원하며, 실행 시 CLI 옵션 또는 실행 중 `Tab` / 커맨드(`:keymap`, `M-x`)로 실시간 전환할 수 있습니다.
 
 ## 아키텍처
 
-- [native/tty.c](native/tty.c): POSIX `termios` Raw mode 전환/복구(`atexit` 포함), `TIOCGWINSZ` 터미널 크기 조회, `SIGWINCH` 리사이즈 감지, non-blocking 바이트 입력을 제공하는 최소 C FFI
-- [LeanTodoList/Ansi.lean](LeanTodoList/Ansi.lean): ANSI 이스케이프 시퀀스(Alternate Screen, 커서 이동, 색상/스타일) 및 문자열 폭 계산 유틸리티
-- [LeanTodoList/Terminal.lean](LeanTodoList/Terminal.lean): `@[extern]` FFI 바인딩, 키 이벤트 디코더(`Key`, CSI/SS3/Meta·Alt 시퀀스 지원), 안전 종료 브래킷(`withRawTerminal`)
-- [LeanTodoList/App.lean](LeanTodoList/App.lean): Elm 아키텍처(`AppState`, `update`, `renderLines`) 기반 태스크 매니저 TUI, Helix/Emacs 듀얼 키맵, Undo/Redo, Yank/Kill-ring, 커서 기반 입력 편집, 커서/입력 범위 불변식(`AppState.Valid`, `update_valid`) 형식 증명
-- [Main.lean](Main.lean): CLI 옵션 파싱(`--keymap`, `--helix`, `--emacs`, `--snapshot`, `--help`), TTY 인터랙티브 실행 및 비대화형 정적 프리뷰 출력
-- [Tests.lean](Tests.lean): 컴파일 타임 증명 테스트 및 Helix/Emacs 상태 전이·키 디코딩·렌더링 단위 테스트
+Lake **워크스페이스(모노레포)** 로 구성된 Clean Architecture입니다. 계층마다 독립된 Lake 패키지이며, 의존성은 항상 안쪽(도메인)을 향합니다. 부수효과(`IO`, FFI)는 가장 바깥 패키지 한 곳에만 존재합니다.
+
+```text
+LeanTodoList/                     워크스페이스 루트 = 컴포지션 루트
+├── lakefile.lean                 계층 패키지 require, 실행 파일·테스트 타깃
+├── Main.lean                     순수 계층과 터미널 어댑터를 조립 (effect)
+├── LeanTodoList/Cli.lean         CLI 옵션 파싱 (pure)
+├── Tests.lean, Tests/            계층별 스펙 (Domain/Application/Presentation/Infrastructure)
+└── packages/
+    ├── domain/          TodoDomain          pure   의존성 없음
+    ├── application/     TodoApplication     pure   → domain
+    ├── presentation/    TodoPresentation    pure   → application
+    └── infrastructure/  TodoInfrastructure  effect → application, presentation
+```
+
+| 패키지 | 순수성 | 역할 |
+| :--- | :--- | :--- |
+| `TodoDomain` | 순수 | 도메인 모델. 값 객체 `TaskTitle`(공백 제거·빈 제목 불가, 스마트 생성자), 엔티티 `TaskItem`/`TaskStatus`, 애그리거트 `TaskList` |
+| `TodoApplication` | 순수 | 유스케이스. DCI의 Data·Role·Context, ADT 상태 머신과 전이 함수 `step`, 포트(`Ports m`), 포트 위에서 도는 루프 `Program` |
+| `TodoPresentation` | 순수 | 뷰. `Session → Frame` (장치 독립적인 스타일 있는 줄 목록) |
+| `TodoInfrastructure` | 부수효과 | `native/tty.c` termios FFI, 키 바이트 디코더, `Frame → ANSI` 인코더, `Ports IO` 구현 |
+
+### 설계 원칙과 코드 대응
+
+- **도메인 주도 설계**: [packages/domain](packages/domain) 은 키맵·터미널·렌더링을 전혀 모릅니다. `TaskList`의 모든 연산은 전함수이며, 잘못된 인덱스는 `Option`으로 거절합니다.
+- **DCI (Data · Context · Interaction)**
+  - *Data* ([Data/](packages/application/TodoApplication/Data)): `Board`, `History`, `KillRing`, `LineBuffer` — 유스케이스를 모르는 단순 데이터
+  - *Role* ([Roles/](packages/application/TodoApplication/Roles)): 타입클래스로 표현한 역할 계약 — `Worklist`(커서가 있는 체크리스트), `Timeline`(undo/redo), `Register`(한 칸짜리 레지스터; 태스크 클립보드와 kill-ring이 같은 역할을 수행)
+  - *Context* ([Contexts/](packages/application/TodoApplication/Contexts)): `Curation`(태스크 편집), `Composition`(프롬프트 텍스트 편집). 역할 수행자를 묶고, 상호작용은 `Curation → Curation × Report` 형태의 순수 함수
+- **함수형 프로그래밍**: 상태는 불변 값, 전이는 순수 함수, 효과는 `Ports m` 레코드로 추상화됩니다. `Program.loop`는 임의의 모나드 위에서 동작하므로 테스트에서는 `StateM`으로 IO 없이 실행합니다.
+- **ADT 상태 머신 + 순수 전이 함수** ([Machine/](packages/application/TodoApplication/Machine), [Transitions/](packages/application/TodoApplication/Transitions))
+
+  ```lean
+  inductive AppState | running (session : Session) | halted
+  inductive Dialogue | helix (mode : HelixMode) | emacs (mode : EmacsMode)
+  inductive HelixMode | normal (pending : HelixPending) | prompt (prompt : Prompt) | help
+  inductive EmacsMode | list (pending : EmacsPrefix) | minibuffer (prompt : Prompt) (metaArmed : Bool) | help
+  inductive Event | key (key : Key) | resized (viewport : Viewport) | inputClosed
+
+  def step : AppState → Event → AppState
+  ```
+
+  "Emacs 키맵에서 Helix goto 대기", "프롬프트 밖에 남아 있는 입력 버퍼", "텍스트 범위를 벗어난 입력 커서"(`LineBuffer`는 zipper) 같은 잘못된 상태는 타입으로 표현할 수 없습니다. 선택 커서 불변식은 `step_valid`로, `halted`가 흡수 상태임은 `step_halted`로 증명되어 있습니다.
+
+### 실행 흐름
+
+```text
+tty.c ──bytes──▶ KeyDecoder ──Signal──▶ Program.loop ──Event──▶ step (pure)
+                                             │                      │
+stdout ◀──ANSI── Ansi.interactive ◀──Frame── View.frame ◀──Session──┘
+```
 
 ## 실행 방법
 
