@@ -1,0 +1,35 @@
+name = "MyMathlibProject"
+version = "0.1.0"
+keywords = ["math"]
+defaultTargets = ["MyMathlibProject", "mymathlibproject"]
+builtinLint = true
+lintDriver = "«lean-fmt»/«lean-fmt»"
+lintDriverArgs = ["check"]
+testDriver = "tests"
+
+[leanOptions]
+pp.unicode.fun = true # pretty-prints `fun a ↦ b`
+relaxedAutoImplicit = false
+weak.linter.mathlibStandardSet = true
+maxSynthPendingDepth = 3
+
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+rev = "v4.36.0"
+
+[[require]]
+name = "«lean-fmt»"
+git = "https://github.com/jcreinhold/lean-fmt"
+rev = "v4.36.0-fmt.2"
+
+[[lean_lib]]
+name = "MyMathlibProject"
+
+[[lean_exe]]
+name = "mymathlibproject"
+root = "Main"
+
+[[lean_exe]]
+name = "tests"
+root = "Tests"
