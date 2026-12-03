@@ -280,6 +280,8 @@ LeanJournal/                      워크스페이스 루트 = 컴포지션 루�
 
   전이 함수는 유스케이스별 모듈로 나뉩니다: `Editing`(블록 제자리 편집), `Navigation`(이동), `Lookup`(조회·링크 따라가기), `Saving`(저장·종료·다시 읽기)이 서로 독립이고, `Commands`가 파싱된 커맨드와 공통 키를 이들에 연결하며, `Helix`/`Emacs`는 키맵 상태별 전이 함수만 가집니다.
 
+  전이 함수와 컨텍스트의 선택지는 `Bool`이 아니라 이름 있는 ADT로 받습니다: `Side`(`before | after`), `Date.Course`(`earlier | later`), `Direction`(`up | down`), `Disposal`(`keep | discard`), `Departure`(`remembered | unremembered`), `EditEntry`(`append | insert | change`), `Nudge`, `Followup`. 그래서 호출부가 `s.startEdit .change`, `s.move .down 1`, `Curation.delete .keep`처럼 읽히고, `startEdit`의 "커서 위치 × 내용 지우기"처럼 뜻 없는 조합은 만들 수 없습니다.
+
   전이 함수는 사용자에게 알릴 내용을 문자열이 아니라 `Notice` 값으로 세션에 남깁니다([Machine/Notice.lean](packages/application/JournalApplication/Machine/Notice.lean)). 어떤 글로, 어느 키맵의 키 이름으로 보여 줄지는 표현 계층의 `Wording.notice : Keymap → Notice → String`이 정하므로, 애플리케이션 계층에는 상태줄 문구가 없습니다. 결과 목록도 같습니다. `Inquiry`는 목록의 종류를 `Listing`(`backlinks target | search query | agenda | pages | …`)으로, 각 줄을 `HitLabel`(`page | block head | task plan overdue head | entry dirty | link name`)로 돌려주고, 제목과 줄의 글은 `Wording.listing` / `Wording.hit`이 만듭니다. `Report`는 대상 블록의 헤딩 글을 적힌 그대로 싣고, 줄이거나 빈 블록을 "(empty block)"로 바꾸는 일은 `Wording.blockLabel` / `Wording.refText`가 합니다.
 
   `:wq`는 플래그가 아니라 `closing` 상태입니다. 남은 쓰기가 모두 성공하면 `halted`로, 하나라도 실패하면 `running`으로 돌아가고, 그동안의 키 입력은 무시합니다. 키 디코더는 `ESC [ 1 ; 3 A` 같은 여러 바이트짜리 키를 상태로 기억하므로, 셸(`Terminal.readSignal`)은 바이트를 하나씩 읽어 `step`에 넘기기만 합니다.

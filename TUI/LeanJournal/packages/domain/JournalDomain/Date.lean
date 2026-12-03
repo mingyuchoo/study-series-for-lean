@@ -40,6 +40,17 @@ def prev (d : Date) : Date :=
     if d.month > 1 then ⟨d.year, d.month - 1, daysInMonth d.year (d.month - 1)⟩
     else ⟨d.year - 1, 12, 31⟩
 
+/-- Which way along the calendar: towards the past or towards the future. -/
+inductive Course where
+  | earlier
+  | later
+  deriving Repr, BEq, DecidableEq
+
+/-- The neighbouring day in the given direction. -/
+def step (d : Date) : Course → Date
+  | .earlier => d.prev
+  | .later => d.next
+
 /-- Chronological sort key. -/
 def toNat (d : Date) : Nat :=
   d.year * 10000 + d.month * 100 + d.day

@@ -24,8 +24,8 @@ def refText (text : String) : String :=
 def report : Report → String
   | .marked head (some marker) => s!"{marker.label}: {blockLabel head}"
   | .marked head none => s!"Cleared keyword: {blockLabel head}"
-  | .deleted head count true => s!"Deleted {count} block(s) (yanked): {blockLabel head}"
-  | .deleted head count false => s!"Deleted {count} block(s): {blockLabel head}"
+  | .deleted head count .keep => s!"Deleted {count} block(s) (yanked): {blockLabel head}"
+  | .deleted head count .discard => s!"Deleted {count} block(s): {blockLabel head}"
   | .yanked head count => s!"Yanked {count} block(s): {blockLabel head}"
   | .pasted count => s!"Pasted {count} block(s)"
   | .movedUp head => s!"Moved up: {blockLabel head}"

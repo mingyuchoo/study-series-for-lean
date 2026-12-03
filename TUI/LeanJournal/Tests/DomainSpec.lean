@@ -112,9 +112,9 @@ private def outlineSuite : List (IO Bool) :=
       ((page.remove 1).map fun (cut, rest) => (cut.size, heads rest))
       (some (3, ["TODO buy milk [[Groceries]]", "last"])),
     assertEq "insertNear re-levels pasted blocks"
-      (levelsOf (page.insertNear true 2 (page.subtree 1)).1) [1, 1, 2, 2, 3, 3, 2, 1],
+      (levelsOf (page.insertNear .after 2 (page.subtree 1)).1) [1, 1, 2, 2, 3, 3, 2, 1],
     assertEq "insertNear on an empty page"
-      (levelsOf (({} : Page).insertNear true 0 #[{ level := 3 }]).1) [1],
+      (levelsOf (({} : Page).insertNear .after 0 #[{ level := 3 }]).1) [1],
     assertEq "openCount" page.openCount 1]
 
 private def pageIdSuite : List (IO Bool) :=

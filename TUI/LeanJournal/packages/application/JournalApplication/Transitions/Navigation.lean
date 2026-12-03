@@ -11,8 +11,8 @@ namespace Session
 /-! ### Moving around the page -/
 
 /-- Move the cursor within the page. (`move`, below, also crosses days in the feed.) -/
-private def moveWithin (s : Session) (down : Bool) (count : Nat) : Session :=
-  s.moveSelection (·.moveBy down count)
+private def moveWithin (s : Session) (direction : Direction) (count : Nat) : Session :=
+  s.moveSelection (·.moveBy direction count)
 
 def selectFirst (s : Session) : Session :=
   (s.moveSelection Board.selectFirst).say .firstBlock
@@ -38,8 +38,8 @@ private def arrive (s : Session) (after : PageNavigation) (arrival : Arrival) : 
   | .created doc => land doc (.created doc.id)
 
 /-- Put another page on the board. Unsaved changes stay in the library. -/
-def openPage (s : Session) (target : PageId) (remember : Bool := true) : Session :=
-  let (after, arrival) := Navigation.visit target remember s.navigation
+def openPage (s : Session) (target : PageId) (departure : Departure := .remembered) : Session :=
+  let (after, arrival) := Navigation.visit target departure s.navigation
   s.arrive after arrival
 
 /-- Jump to a place named by a result list. -/
@@ -51,14 +51,16 @@ def openHit (s : Session) (hit : Hit) : Session :=
 
 /-- Move the cursor by `count` visible blocks. In the journal feed, a move that is stuck at
 the edge of a day carries on into the neighbouring day. -/
-def move (s : Session) (down : Bool) (count : Nat) : Session :=
-  let moved := s.moveWithin down count
+def move (s : Session) (direction : Direction) (count : Nat) : Session :=
+  let moved := s.moveWithin direction count
   if moved.board.selected != s.board.selected then moved
   else
-    match s.feedNeighbour? down with
+    match s.feedNeighbour? direction with
     | some date =>
-      let opened := s.openPage (.journal date) false
-      if down then opened else opened.moveSelection Board.selectLast
+      let opened := s.openPage (.journal date) .unremembered
+      match direction with
+      | .down => opened
+      | .up => opened.moveSelection Board.selectLast
     | none => moved
 
 def goBack (s : Session) : Session :=
@@ -70,9 +72,9 @@ def goToday (s : Session) : Session :=
   s.openPage (.journal s.today)
 
 /-- The journal of the day after (or before) the one on the board. -/
-def journalStep (s : Session) (forward : Bool) : Session :=
+def journalStep (s : Session) (course : Date.Course) : Session :=
   match s.current with
-  | .journal date => s.openPage (.journal (if forward then date.next else date.prev))
+  | .journal date => s.openPage (.journal (date.step course))
   | .named _ => s.goToday
 
 /-- Turn the journal feed on (going to today's journal from a named page) or off. -/

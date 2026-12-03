@@ -12,9 +12,13 @@ namespace LineBuffer
 def empty : LineBuffer :=
   {}
 
-/-- Load `text`, placing the cursor at the end (default) or at the start. -/
-def ofString (text : String) (cursorAtEnd : Bool := true) : LineBuffer :=
-  if cursorAtEnd then { before := text.toList } else { after := text.toList }
+/-- Load `text` with the cursor at its end. -/
+def ofString (text : String) : LineBuffer :=
+  { before := text.toList }
+
+/-- Load `text` with the cursor at its start. -/
+def atStart (text : String) : LineBuffer :=
+  { after := text.toList }
 
 def toString (b : LineBuffer) : String :=
   String.ofList (b.before ++ b.after)

@@ -47,18 +47,18 @@ def execute (s : Session) (command : Command) : AppState :=
   | .undo => base.curate Curation.undo
   | .redo => base.curate Curation.redo
   | .cycle => base.curate Curation.cycle
-  | .delete => base.curate (Curation.delete true)
-  | .paste => base.curate (Curation.paste true)
-  | .edit => base.startEdit true
+  | .delete => base.curate (Curation.delete .keep)
+  | .paste => base.curate (Curation.paste .after)
+  | .edit => base.startEdit .append
   | .indent => base.curate Curation.indent
   | .outdent => base.curate Curation.outdent
   | .fold => base.curate Curation.fold
-  | .add none => base.startInsert true .newBlockBelow
+  | .add none => base.startInsert .after .newBlockBelow
   | .add (some text) => base.curate (Curation.append text)
   | .today => base.goToday
   | .feed => base.toggleFeed
   | .calendar => base.toggleCalendar
-  | .journalStep forward => base.journalStep forward
+  | .journalStep course => base.journalStep course
   | .back => base.goBack
   | .page none => base.showPages
   | .page (some name) => base.openPage (PageId.ofTitle name)
@@ -80,20 +80,20 @@ def execute (s : Session) (command : Command) : AppState :=
 /-- Enter pressed in a prompt: save the block or run the command. -/
 def commitPrompt (s : Session) (prompt : Prompt) : AppState :=
   match prompt.purpose with
-  | .block origin edit => s.finishBlock origin edit prompt.draft.toString true
+  | .block origin edit => s.finishBlock origin edit prompt.draft.toString .nextBlock
   | .command => s.execute (Command.parse prompt.draft.toString)
 
 /-- Leave a block edit keeping what was typed (the command prompt is simply cancelled). -/
 def leavePrompt (s : Session) (prompt : Prompt) (notice : Notice) : Session :=
   match prompt.purpose with
-  | .block origin edit => s.finishBlock origin edit prompt.draft.toString false
+  | .block origin edit => s.finishBlock origin edit prompt.draft.toString .rest
   | .command => s.cancelPrompt prompt notice
 
 /-- Editing keys shared by Helix insert mode and the Emacs minibuffer. -/
 def promptCommon (s : Session) (prompt : Prompt) : Key → AppState
   | .enter => s.commitPrompt prompt
-  | .tab => if prompt.isInline then s.nudge true else s
-  | .backTab => if prompt.isInline then s.nudge false else s
+  | .tab => if prompt.isInline then s.nudge .deeper else s
+  | .backTab => if prompt.isInline then s.nudge .shallower else s
   | .left => s.compose prompt (·.edit LineBuffer.moveLeft)
   | .right => s.compose prompt (·.edit LineBuffer.moveRight)
   | .home | .ctrl 'a' => s.compose prompt (·.edit LineBuffer.moveHome)

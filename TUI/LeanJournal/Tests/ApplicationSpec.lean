@@ -419,9 +419,9 @@ private def contextSuite : List (IO Bool) :=
   let library := Library.ofFiles sampleFiles
   let groceries := PageId.ofTitle "Groceries"
   let atJournal : PageNavigation := { archive := library, trail := [], here := .journal today }
-  let (visited, opened) := Navigation.visit groceries true atJournal
-  let (unseen, created) := Navigation.visit (PageId.ofTitle "Nowhere") false atJournal
-  let (same, stayed) := Navigation.visit (.journal today) true atJournal
+  let (visited, opened) := Navigation.visit groceries .remembered atJournal
+  let (unseen, created) := Navigation.visit (PageId.ofTitle "Nowhere") .unremembered atJournal
+  let (same, stayed) := Navigation.visit (.journal today) .remembered atJournal
   let returned := Navigation.back visited
   let edited := library.setPage groceries {}
   let publication : GraphPublication := { archive := edited }
@@ -446,8 +446,8 @@ private def contextSuite : List (IO Bool) :=
       (some groceries),
     assertTrue "Publication.acknowledge settles the page" saved.drafts.isEmpty,
     assertEq "Inquiry.neighbourDay? finds the older and the newer day"
-      (Inquiry.neighbourDay? [today, today.prev.prev] today.prev true,
-        Inquiry.neighbourDay? [today, today.prev.prev] today.prev false)
+      (Inquiry.neighbourDay? [today, today.prev.prev] today.prev .earlier,
+        Inquiry.neighbourDay? [today, today.prev.prev] today.prev .later)
       (some today.prev.prev, some today)]
 
 /-- State of a scripted, effect-free stand-in for the terminal and the file system. -/

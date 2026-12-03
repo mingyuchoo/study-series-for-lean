@@ -5,6 +5,12 @@ namespace JournalApplication
 
 open JournalDomain
 
+/-- Whether the page being left is put on the trail, to come back to. -/
+inductive Departure where
+  | remembered
+  | unremembered
+  deriving Repr, BEq, DecidableEq
+
 /-- How a navigation interaction ended. -/
 inductive Arrival where
   /-- The target is the page already shown. -/
@@ -33,18 +39,24 @@ namespace Navigation
 
 variable {α τ : Type} [Archive α] [Trail τ]
 
-/-- Go to `target`; with `remember`, the page being left goes onto the trail. -/
-def visit (target : PageId) (remember : Bool) (c : Navigation α τ) : Navigation α τ × Arrival :=
+/-- Go to `target`; a `remembered` departure puts the page being left onto the trail. -/
+def visit (target : PageId) (departure : Departure) (c : Navigation α τ) :
+    Navigation α τ × Arrival :=
   let doc := Archive.fetch target c.archive
   if doc.id.same c.here then (c, .stayed doc)
   else
+    let trail :=
+      match departure with
+      | .remembered => Trail.push c.here c.trail
+      | .unremembered => c.trail
     ({ c with
-        here := doc.id, trail := if remember then Trail.push c.here c.trail else c.trail },
+        here := doc.id, trail := trail },
       if doc.isPresent then .opened doc else .created doc)
 
 /-- Return to the page left most recently; `none` when the trail is empty. -/
 def back (c : Navigation α τ) : Option (Navigation α τ × Arrival) :=
-  (Trail.pop c.trail).map fun (previous, rest) => visit previous false { c with trail := rest }
+  (Trail.pop c.trail).map fun (previous, rest) =>
+    visit previous .unremembered { c with trail := rest }
 
 end Navigation
 

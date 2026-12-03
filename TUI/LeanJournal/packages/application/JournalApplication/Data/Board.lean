@@ -10,6 +10,12 @@ structure Board where
   selected : Nat := 0
   deriving Repr, BEq, DecidableEq, Inhabited
 
+/-- Which way the selection cursor moves through the outline. -/
+inductive Direction where
+  | up
+  | down
+  deriving Repr, BEq, DecidableEq
+
 /-- Clamp a cursor index so it stays within `[0, size - 1]` (or `0` when empty). -/
 def clampIndex (idx size : Nat) : Nat :=
   if size == 0 then 0 else min idx (size - 1)
@@ -51,10 +57,13 @@ def focused? (b : Board) : Option Block :=
   b.page.get? b.selected
 
 /-- Move the cursor by `count` visible blocks. -/
-def moveBy (b : Board) (down : Bool) (count : Nat) : Board :=
+def moveBy (b : Board) (direction : Direction) (count : Nat) : Board :=
   let rows := b.page.visible
   let pos := (rows.findIdx? (· == b.selected)).getD 0
-  let target := if down then min (pos + count) (rows.size - 1) else pos - count
+  let target :=
+    match direction with
+    | .down => min (pos + count) (rows.size - 1)
+    | .up => pos - count
   { b with selected := (rows[target]?).getD b.selected }
 
 def selectFirst (b : Board) : Board :=

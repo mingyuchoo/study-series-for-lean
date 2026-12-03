@@ -39,9 +39,9 @@ def copyFocused (w : ω) : Option (Array Block) :=
 def removeFocused (w : ω) : Option (Array Block × ω) :=
   ((page w).remove (cursor w)).map fun (blocks, rest) => (blocks, reshape rest (cursor w) w)
 
-/-- Insert `blocks` as a sibling after (or before) the focus and move the focus onto them. -/
-def insertNear (after : Bool) (blocks : Array Block) (w : ω) : ω :=
-  let (grown, pos) := (page w).insertNear after (cursor w) blocks
+/-- Insert `blocks` as a sibling on the given side of the focus and move the focus onto them. -/
+def insertNear (side : Side) (blocks : Array Block) (w : ω) : ω :=
+  let (grown, pos) := (page w).insertNear side (cursor w) blocks
   reshape grown pos w
 
 /-- Swap the focused subtree with the sibling above it, following it with the cursor. -/

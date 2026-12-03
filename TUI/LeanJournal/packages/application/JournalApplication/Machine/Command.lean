@@ -33,7 +33,7 @@ inductive Command where
   | feed
   /-- Show or hide the month calendar. -/
   | calendar
-  | journalStep (forward : Bool)
+  | journalStep (course : Date.Course)
   | back
   /-- `page` alone lists the pages; `page <name>` opens (or creates) one. -/
   | page (name : Option String)
@@ -88,8 +88,8 @@ def parse (input : String) : Command :=
   | "today" | "journal" => .today
   | "feed" | "journals" => .feed
   | "calendar" | "cal" => .calendar
-  | "next" | "tomorrow" => .journalStep true
-  | "prev" | "previous" | "yesterday" => .journalStep false
+  | "next" | "tomorrow" => .journalStep .later
+  | "prev" | "previous" | "yesterday" => .journalStep .earlier
   | "back" => .back
   | "page" | "open" | "goto" | "e" | "find-file" => .page (optional arg)
   | "pages" | "ls" | "buffers" | "list-buffers" => .page none

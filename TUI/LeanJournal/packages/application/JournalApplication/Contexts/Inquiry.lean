@@ -65,9 +65,10 @@ def journalDays (library : Library) (extra : List Date) : List Date :=
       | .named _ => none
   (extra ++ stored).eraseDups.mergeSort fun a b => a.toNat ≥ b.toNat
 
-/-- The day next to `date` in `days` (newest first): the one below it (`older`) or above. -/
-def neighbourDay? (days : List Date) (date : Date) (older : Bool) : Option Date :=
-  if older then days.find? (·.toNat < date.toNat) else (days.filter (·.toNat > date.toNat)).getLast?
+/-- The day next to `date` in `days` (newest first), on its earlier or its later side. -/
+def neighbourDay? (days : List Date) (date : Date) : Date.Course → Option Date
+  | .earlier => days.find? (·.toNat < date.toNat)
+  | .later => (days.filter (·.toNat > date.toNat)).getLast?
 
 /-- Index of the graph: journals (newest first), then named pages in alphabetical order. -/
 def pages (library : Library) : Results :=

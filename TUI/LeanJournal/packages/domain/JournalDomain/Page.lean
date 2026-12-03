@@ -2,6 +2,12 @@ import JournalDomain.Block
 
 namespace JournalDomain
 
+/-- Where something goes relative to a block: in front of it, or behind its subtree. -/
+inductive Side where
+  | before
+  | after
+  deriving Repr, BEq, DecidableEq
+
 /-- Aggregate root: one Org file as an outline. Blocks are stored flat, in file order;
 a block's subtree is the run of following blocks with a deeper level. Every operation is
 a total pure function; positional operations return `none` when they do not apply. -/
@@ -106,11 +112,14 @@ def relevel (blocks : Array Block) (target : Nat) : Array Block :=
   | some root =>
     blocks.map fun block => { block with level := max 1 (block.level + target - root.level) }
 
-/-- Insert `blocks` as a sibling after the subtree at `idx` (or just before `idx`);
-returns the page and the index of the first inserted block. -/
-def insertNear (p : Page) (after : Bool) (idx : Nat) (blocks : Array Block) : Page × Nat :=
+/-- Insert `blocks` as a sibling on the given `side` of the block at `idx` (`after` means
+behind its whole subtree); returns the page and the index of the first inserted block. -/
+def insertNear (p : Page) (side : Side) (idx : Nat) (blocks : Array Block) : Page × Nat :=
   if idx < p.size then
-    let pos := if after then p.subtreeEnd idx else idx
+    let pos :=
+      match side with
+      | .after => p.subtreeEnd idx
+      | .before => idx
     (p.splice pos pos (relevel blocks (p.levelAt idx)), pos)
   else (p.splice p.size p.size (relevel blocks 1), p.size)
 

@@ -190,7 +190,7 @@ def suite : List (IO Bool) :=
       ("Copied ((x)) — C-r pastes it while editing a block",
         "Copied ((x)) — C-y pastes it while editing a block"),
     assertEq "wording spells out a curation report"
-      (Wording.notice .helix (.report (.deleted "milk" 2 true)))
+      (Wording.notice .helix (.report (.deleted "milk" 2 .keep)))
       "Deleted 2 block(s) (yanked): milk",
     assertEq "wording shortens a long heading and names an empty one"
       (Wording.report (.added (String.ofList (List.replicate 50 'x'))), Wording.report (.added ""))

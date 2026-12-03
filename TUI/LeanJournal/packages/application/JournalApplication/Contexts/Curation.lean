@@ -6,11 +6,18 @@ namespace JournalApplication
 
 open JournalDomain
 
+/-- What becomes of a subtree that is deleted. -/
+inductive Disposal where
+  /-- It goes into the register, to be pasted elsewhere. -/
+  | keep
+  | discard
+  deriving Repr, BEq, DecidableEq
+
 /-- What a curation interaction did (or why it did nothing). `head` is the heading text of
 the block concerned, as written; shortening it for display is left to the presentation. -/
 inductive Report where
   | marked (head : String) (marker : Option Marker)
-  | deleted (head : String) (count : Nat) (yanked : Bool)
+  | deleted (head : String) (count : Nat) (disposal : Disposal)
   | yanked (head : String) (count : Nat)
   | pasted (count : Nat)
   | movedUp (head : String)
@@ -67,13 +74,16 @@ def cycle (c : Curation ω τ ρ) : Curation ω τ ρ × Report :=
   | some (block, changed) => (c.commit changed, .marked (block.headText) block.marker)
   | none => (c, .nothingSelected)
 
-/-- Delete the focused subtree; with `keep` it is also stored in the register. -/
-def delete (keep : Bool) (c : Curation ω τ ρ) : Curation ω τ ρ × Report :=
+/-- Delete the focused subtree; with `Disposal.keep` it is also stored in the register. -/
+def delete (disposal : Disposal) (c : Curation ω τ ρ) : Curation ω τ ρ × Report :=
   match Outliner.removeFocused c.outline with
   | some (blocks, changed) =>
     let next := c.commit changed
-    ({ next with register := if keep then Register.store blocks c.register else c.register },
-      .deleted c.focusHead blocks.size keep)
+    let register :=
+      match disposal with
+      | .keep => Register.store blocks c.register
+      | .discard => c.register
+    ({ next with register := register }, .deleted c.focusHead blocks.size disposal)
   | none => (c, .nothingSelected)
 
 def yank (c : Curation ω τ ρ) : Curation ω τ ρ × Report :=
@@ -82,16 +92,16 @@ def yank (c : Curation ω τ ρ) : Curation ω τ ρ × Report :=
     ({ c with register := Register.store blocks c.register }, .yanked c.focusHead blocks.size)
   | none => (c, .nothingSelected)
 
-/-- Insert the registered subtree after (or before) the focused one. -/
-def paste (after : Bool) (c : Curation ω τ ρ) : Curation ω τ ρ × Report :=
+/-- Insert the registered subtree on the given side of the focused one. -/
+def paste (side : Side) (c : Curation ω τ ρ) : Curation ω τ ρ × Report :=
   match Register.peek c.register with
-  | some blocks => (c.commit (Outliner.insertNear after blocks c.outline), .pasted blocks.size)
+  | some blocks => (c.commit (Outliner.insertNear side blocks c.outline), .pasted blocks.size)
   | none => (c, .registerEmpty)
 
 /-- Add a new block with the given heading text after the focused subtree. -/
 def append (text : String) (c : Curation ω τ ρ) : Curation ω τ ρ × Report :=
   let block := ({} : Block).withHead text
-  (c.commit (Outliner.insertNear true #[block] c.outline), .added (block.headText))
+  (c.commit (Outliner.insertNear .after #[block] c.outline), .added (block.headText))
 
 /-- Shared shape of the structural moves: apply it, or report why it is impossible. -/
 private def reshapeWith (move : ω → Option ω) (done : String → Report) (refused : Report)

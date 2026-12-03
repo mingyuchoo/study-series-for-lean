@@ -10,9 +10,9 @@ private def onMeta (s : Session) (c : Char) : AppState :=
   | 'x' => s.openCommand
   | '<' => s.selectFirst
   | '>' => s.selectLast
-  | 'v' => s.move false s.pageStep
+  | 'v' => s.move .up s.pageStep
   | 'w' => s.curate Curation.yank
-  | 'e' => s.startEdit true
+  | 'e' => s.startEdit .append
   | 'p' => s.curate Curation.moveUp
   | 'n' => s.curate Curation.moveDown
   | 'f' => s.curate Curation.indent
@@ -28,9 +28,9 @@ private def onCtrlX (s : Session) : Key → AppState
   | .ctrl 'f' => s.openCommand "page "
   | .char 'b' | .ctrl 'b' => s.showPages
   | .char 'u' => s.curate Curation.undo
-  | .char 'k' => s.curate (Curation.delete true)
-  | .char 'a' => s.startInsert true .newBlock
-  | .char 'e' => s.startEdit true
+  | .char 'k' => s.curate (Curation.delete .keep)
+  | .char 'a' => s.startInsert .after .newBlock
+  | .char 'e' => s.startEdit .append
   | .char 'h' => s.openHelp
   | .ctrl 'g' | .esc => s.say .keyboardQuit
   | _ => s.say (.emacsUnbound .ctrlX)
@@ -38,18 +38,18 @@ private def onCtrlX (s : Session) : Key → AppState
 /-- `C-c` was pressed: waiting for the rest of the chord. -/
 private def onCtrlC (s : Session) : Key → AppState
   | .ctrl 't' | .char 't' => s.curate Curation.cycle
-  | .ctrl 'a' => s.startInsert true .newBlock
+  | .ctrl 'a' => s.startInsert .after .newBlock
   | .char 'a' => s.showAgenda
-  | .ctrl 'e' | .char 'e' => s.startEdit true
-  | .ctrl 'k' => s.curate (Curation.delete true)
+  | .ctrl 'e' | .char 'e' => s.startEdit .append
+  | .ctrl 'k' => s.curate (Curation.delete .keep)
   | .ctrl 's' => s.openCommand "schedule "
   | .ctrl 'd' => s.openCommand "deadline "
   | .ctrl 'o' => s.follow
   | .ctrl 'b' | .char 'b' => s.showBacklinks
   | .char 'l' => s.copyRef
   | .char 'r' => s.showBlockRefs
-  | .ctrl 'p' => s.journalStep false
-  | .ctrl 'n' => s.journalStep true
+  | .ctrl 'p' => s.journalStep .earlier
+  | .ctrl 'n' => s.journalStep .later
   | .char 'j' => s.goToday
   | .char 'f' => s.toggleFeed
   | .char 'c' => s.toggleCalendar
@@ -70,10 +70,10 @@ private def onEsc (s : Session) : Key → AppState
 
 /-- The outline with no prefix key pending. -/
 private def onList (s : Session) : Key → AppState
-  | .ctrl 'n' | .down => s.move true 1
-  | .ctrl 'p' | .up => s.move false 1
-  | .ctrl 'v' | .pageDown => s.move true s.pageStep
-  | .pageUp => s.move false s.pageStep
+  | .ctrl 'n' | .down => s.move .down 1
+  | .ctrl 'p' | .up => s.move .up 1
+  | .ctrl 'v' | .pageDown => s.move .down s.pageStep
+  | .pageUp => s.move .up s.pageStep
   | .home => s.selectFirst
   | .endKey => s.selectLast
   | .ctrl 'l' => s.say .recentered
@@ -81,9 +81,9 @@ private def onList (s : Session) : Key → AppState
   | .char ' ' => s.curate Curation.cycle
   | .tab => s.curate Curation.fold
   | .backTab => s.curate Curation.outdent
-  | .ctrl 'o' => s.startInsert false .newBlock
-  | .ctrl 'k' => s.curate (Curation.delete true)
-  | .ctrl 'y' => s.curate (Curation.paste true)
+  | .ctrl 'o' => s.startInsert .before .newBlock
+  | .ctrl 'k' => s.curate (Curation.delete .keep)
+  | .ctrl 'y' => s.curate (Curation.paste .after)
   | .ctrl '/' => s.curate Curation.undo
   | .ctrl 's' => s.openCommand "search "
   | .ctrl 'g' => s.say .keyboardQuit

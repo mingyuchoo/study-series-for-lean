@@ -195,9 +195,14 @@ def feedDate? (s : Session) : Option Date :=
 def feedDays (s : Session) : List Date :=
   Inquiry.journalDays s.sync.library (s.today :: (s.feedDate?.map fun date => [date]).getD [])
 
-/-- The feed's next day below (`older`) or above the one on the board. -/
-def feedNeighbour? (s : Session) (older : Bool) : Option Date :=
-  s.feedDate?.bind fun date => Inquiry.neighbourDay? s.feedDays date older
+/-- The feed's next day in the given direction from the one on the board. The feed runs
+newest first, so `down` leads to an earlier day. -/
+def feedNeighbour? (s : Session) (direction : Direction) : Option Date :=
+  let course : Date.Course :=
+    match direction with
+    | .down => .earlier
+    | .up => .later
+  s.feedDate?.bind fun date => Inquiry.neighbourDay? s.feedDays date course
 
 /-! ### The calendar -/
 
