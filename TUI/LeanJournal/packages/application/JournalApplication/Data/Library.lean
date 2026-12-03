@@ -11,11 +11,17 @@ structure Document where
   disk : Page := {}
   deriving Repr, BEq, DecidableEq
 
+/-- Whether two pages are equal, answered at once when they are the very same object in
+memory. A page that was loaded or saved shares its content with its on-disk copy, so the
+common case costs nothing instead of a walk over every block of the page. -/
+def Page.identical (a b : Page) : Bool :=
+  withPtrEq a b (fun _ => decide (a = b)) (by simp)
+
 namespace Document
 
 /-- Whether the page has changes that were not saved yet. -/
 def dirty (d : Document) : Bool :=
-  d.page != d.disk
+  !Page.identical d.page d.disk
 
 /-- Whether there is anything to show: content in memory or a file on disk. -/
 def isPresent (d : Document) : Bool :=
@@ -54,7 +60,9 @@ def get (l : Library) (id : PageId) : Document :=
 /-- Store the in-memory content of a page. Blank pages that never existed are not kept. -/
 def setPage (l : Library) (id : PageId) (page : Page) : Library :=
   match l.indexOf? id with
-  | some idx => { docs := l.docs.modify idx fun doc => { doc with page := page } }
+  | some idx =>
+    if (l.docs[idx]?).any (Page.identical ·.page page) then l
+    else { docs := l.docs.modify idx fun doc => { doc with page := page } }
   | none => if page.isBlank then l else { docs := l.docs.push { id := id, page := page } }
 
 /-- Record that `page` is now what the file of `id` contains. -/

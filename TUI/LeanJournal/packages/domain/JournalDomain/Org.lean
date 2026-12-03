@@ -17,8 +17,7 @@ def parseHeading? (line : String) : Option Block :=
     | _ => none
 
 private def stripCr (line : String) : String :=
-  let chars := line.toList
-  if chars.getLast? == some '\r' then String.ofList chars.dropLast else line
+  if line.endsWith "\r" then String.ofList line.toList.dropLast else line
 
 /-- Parse the text of an `.org` file. Total: any text is some page. -/
 def parse (text : String) : Page :=
@@ -26,14 +25,14 @@ def parse (text : String) : Page :=
   let lines := if raw.getLast? == some "" then raw.dropLast else raw
   let (preamble, blocks) :=
     lines.foldl
-      (fun (acc : Array String × Array Block) line =>
+      (fun ((preamble, blocks) : Array String × Array Block) line =>
         match parseHeading? line with
-        | some block => (acc.1, acc.2.push block)
+        | some block => (preamble, blocks.push block)
         | none =>
-          if acc.2.isEmpty then (acc.1.push line, acc.2)
+          if blocks.isEmpty then (preamble.push line, blocks)
           else
-            (acc.1,
-              acc.2.modify (acc.2.size - 1) fun block => { block with body := line :: block.body }))
+            (preamble,
+              blocks.modify (blocks.size - 1) fun block => { block with body := line :: block.body }))
       (#[], #[])
   { preamble := preamble.toList
     blocks := blocks.map fun block => { block with body := block.body.reverse } }

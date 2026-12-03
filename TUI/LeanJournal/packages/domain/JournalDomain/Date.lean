@@ -102,6 +102,12 @@ def fileStem (d : Date) : String :=
 def title (d : Date) : String :=
   s!"{monthNames.getD (d.month - 1) "Jan"} {d.day}{ordinalSuffix d.day}, {d.year}"
 
+/-- Whether two dates have the same `title`, decided without building either string.
+The month only counts through the name it is shown with, exactly as in `title`. -/
+def sameTitle (a b : Date) : Bool :=
+  let slot (month : Nat) : Nat := if month - 1 < 12 then month - 1 else 0
+  a.day == b.day && a.year == b.year && slot a.month == slot b.month
+
 /-- `<2026-12-03 Thu>`: an Org active timestamp. -/
 def stamp (d : Date) : String :=
   s!"<{d.iso} {d.weekdayName}>"

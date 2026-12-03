@@ -368,6 +368,15 @@ private def window (rows : Array Row) (focusStart focusEnd slots : Nat) : Array 
   let start := min focusStart (if focusEnd > slots then focusEnd - slots else 0)
   rows.extract start (start + slots)
 
+/-- The visible blocks of `page` that can reach a screen of `slots` rows showing the block
+`selected`. The window never starts more than `slots` rows above the end of the selected
+block, and every block takes at least one row, so blocks further up than `slots` places
+are left out: laying them out (markup, block references) would be work thrown away. -/
+private def nearby (page : Page) (selected slots : Nat) : Array Nat :=
+  let visible := page.visible
+  let pos := (visible.findIdx? (· == selected)).getD 0
+  visible.extract (pos - slots) visible.size
+
 private def outlineRows (s : Session) (innerWidth slots : Nat) : Array Row :=
   Id.run do
     let page := s.board.page
@@ -377,7 +386,11 @@ private def outlineRows (s : Session) (innerWidth slots : Nat) : Array Row :=
     let mut rows : Array Row := #[]
     let mut focusStart := 0
     let mut focusEnd := 0
-    for idx in page.visible do
+    let mut focused := false
+    for idx in nearby page s.board.selected slots do
+      -- Past the selected block, rows beyond a full screen below it are never shown.
+      if focused && rows.size ≥ focusEnd + slots then
+        break
       if let some block := page.get? idx then
         let selected := idx == s.board.selected
         if selected then
@@ -385,6 +398,7 @@ private def outlineRows (s : Session) (innerWidth slots : Nat) : Array Row :=
         rows := rows ++ (blockRows resolve page idx block selected editing innerWidth).toArray
         if selected then
           focusEnd := rows.size
+          focused := true
     return window rows focusStart focusEnd slots
 
 /-- The line that opens a day of the journal feed. -/
@@ -404,6 +418,7 @@ private def feedRows (s : Session) (date : Date) (innerWidth slots : Nat) : Arra
     let mut rows : Array Row := #[]
     let mut focusStart := 0
     let mut focusEnd := 0
+    let mut focused := false
     for day in s.feedDays.filter (·.toNat ≤ date.toNat) do
       let onBoard := day.toNat == date.toNat
       if !onBoard && rows.size ≥ focusEnd + slots then
@@ -418,7 +433,11 @@ private def feedRows (s : Session) (date : Date) (innerWidth slots : Nat) : Arra
         rows := rows.push ([{ text := hint, style := mutedStyle }], {})
         if onBoard then
           focusEnd := rows.size
-      for idx in page.visible do
+      let shown := if onBoard then nearby page s.board.selected slots else page.visible
+      for idx in shown do
+        -- Rows beyond a full screen below the selected block are never shown.
+        if (focused || !onBoard) && rows.size ≥ focusEnd + slots then
+          break
         if let some block := page.get? idx then
           let selected := onBoard && idx == s.board.selected
           if selected then
@@ -429,6 +448,7 @@ private def feedRows (s : Session) (date : Date) (innerWidth slots : Nat) : Arra
                   innerWidth).toArray
           if selected then
             focusEnd := rows.size
+            focused := true
     return window rows focusStart focusEnd slots
 
 private def resultRows (results : Results) (slots : Nat) : Array Row :=

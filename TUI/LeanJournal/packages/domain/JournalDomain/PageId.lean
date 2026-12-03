@@ -18,8 +18,15 @@ def title : PageId → String
 def key (id : PageId) : String :=
   id.title.toLower
 
+/-- Whether two ids name the same page: their `key`s are equal. Decided without building
+the keys where it can be, since every lookup in the library compares ids this way. -/
 def same (a b : PageId) : Bool :=
-  a.key == b.key
+  match a, b with
+  | .journal x, .journal y => x.sameTitle y
+  | .named x, .named y => x.utf8ByteSize == y.utf8ByteSize && x.toLower == y.toLower
+  | .journal date, .named name | .named name, .journal date =>
+    -- A journal title is a three-letter month, a space and at least six more characters.
+    name.utf8ByteSize ≥ 10 && name.toUTF8[3]! == 32 && name.toLower == date.title.toLower
 
 def isJournal : PageId → Bool
   | .journal _ => true

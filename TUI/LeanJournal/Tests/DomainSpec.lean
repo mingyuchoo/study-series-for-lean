@@ -117,6 +117,13 @@ private def outlineSuite : List (IO Bool) :=
       (levelsOf (({} : Page).insertNear .after 0 #[{ level := 3 }]).1) [1],
     assertEq "openCount" page.openCount 1]
 
+/-- Ids of every kind, valid or not, to compare pairwise. -/
+private def sameSamples : List PageId :=
+  [.journal today, .journal today.next, .journal ⟨2026, 1, 3⟩, .journal ⟨2026, 13, 3⟩,
+    .journal ⟨2026, 0, 3⟩, .journal ⟨2025, 12, 3⟩, .named "Dec 3rd, 2026", .named "jan 3rd, 2026",
+    .named "Lean", .named "LEAN", .named "Leam", .named "Le n is", .named "한글 페이지 이름",
+    .named ""]
+
 private def pageIdSuite : List (IO Bool) :=
   [assertEq "journal path" (PageId.journal today).path "journals/2026_12_03.org",
     assertEq "page path encodes namespaces" (PageId.named "Lean/Tactics").path
@@ -127,7 +134,12 @@ private def pageIdSuite : List (IO Bool) :=
     assertEq "ofPath? ignores other files" (PageId.ofPath? "pages/notes.md") none,
     assertEq "ofTitle recognises journal titles" (PageId.ofTitle "Dec 3rd, 2026") (.journal today),
     assertEq "ofTitle recognises ISO dates" (PageId.ofTitle "2026-12-03") (.journal today),
-    assertTrue "page names compare case-insensitively" ((PageId.named "lean").same (.named "Lean"))]
+    assertTrue "page names compare case-insensitively" ((PageId.named "lean").same (.named "Lean")),
+    assertTrue "a page named like a journal title is that journal"
+      ((PageId.named "dec 3rd, 2026").same (.journal today) &&
+        (PageId.journal today).same (.named "DEC 3RD, 2026")),
+    assertTrue "same agrees with comparing keys"
+      (sameSamples.all fun a => sameSamples.all fun b => a.same b == (a.key == b.key))]
 
 /-- Inline runs as `(text, tone)` pairs. -/
 private def tones (runs : List Inline) : List (String × Tone) :=

@@ -63,7 +63,13 @@ def journalDays (library : Library) (extra : List Date) : List Date :=
       match doc.id with
       | .journal date => if doc.isPresent then some date else none
       | .named _ => none
-  (extra ++ stored).eraseDups.mergeSort fun a b => a.toNat ≥ b.toNat
+  dedup ((extra ++ stored).mergeSort fun a b => a.toNat ≥ b.toNat)
+where
+  /-- Drop repeated days. Equal days sort next to each other, so one pass is enough. -/
+  dedup : List Date → List Date
+    | first :: second :: rest =>
+      if first == second then dedup (second :: rest) else first :: dedup (second :: rest)
+    | days => days
 
 /-- The day next to `date` in `days` (newest first), on its earlier or its later side. -/
 def neighbourDay? (days : List Date) (date : Date) : Date.Course → Option Date
