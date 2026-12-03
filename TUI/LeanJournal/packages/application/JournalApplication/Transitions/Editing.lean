@@ -74,7 +74,7 @@ def finishBlock (s : Session) (origin : Board) (edit : BlockEdit) (draft : Strin
   else
     let changed : Board := ((Outliner.amend (·.withHead text) s.board).map (·.2)).getD s.board
     let settled : Session := { s with board := changed }
-    if changed.page == origin.page then settled.browse.say .noChanges
+    if Page.identical changed.page origin.page then settled.browse.say .noChanges
     else
       let head := ((changed.focused?).map Block.headText).getD ""
       let report :=

@@ -39,7 +39,7 @@ def main (args : List String) : IO UInt32 := do
     let root := Cli.graphRoot opts (← readEnvironment)
     let label ← graphLabel root
     let ports : Ports IO :=
-      { console := Terminal.console View.frame
+      { console := ← Terminal.console View.frame
         oracle := Host.oracle
         vault := Storage.vault root }
     if opts.snapshot then

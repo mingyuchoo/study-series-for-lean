@@ -153,6 +153,31 @@ def interactive (frame : Frame) : String :=
     out := out ++ "\x1b[1;1H"
     return out
 
+/-- Each row of the frame as the text that draws it. -/
+def encodeLines (frame : Frame) : Array String :=
+  frame.lines.map encodeLine
+
+/-- What to send to a terminal showing the rows `shown` (as drawn before, by `encodeLines`;
+none after the screen was cleared) so that it shows `lines`: the rows that differ, each
+drawn in place, and nothing at all when the screen is already right. Rows that are shown
+but no longer part of the frame are erased. -/
+def refresh (shown lines : Array String) : String :=
+  Id.run do
+    let mut out := ""
+    for h : i in [0:lines.size] do
+      if shown[i]? != some lines[i] then
+        out := out ++ "\x1b["
+        out := out ++ toString (i + 1)
+        out := out ++ ";1H"
+        out := out ++ lines[i]
+    for r in [lines.size:shown.size] do
+      out := out ++ "\x1b["
+      out := out ++ toString (r + 1)
+      out := out ++ ";1H\x1b[K"
+    if !out.isEmpty then
+      out := out ++ "\x1b[1;1H"
+    return out
+
 /-- A static newline-separated snapshot (for non-TTY output and `--snapshot`). -/
 def plain (frame : Frame) : String :=
   if frame.lines.isEmpty then ""

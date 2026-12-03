@@ -27,13 +27,19 @@ opaque getSizePacked : IO UInt64
 @[extern "lean_tty_poll_resized"]
 opaque pollResized : IO Bool
 
-/-- Reads a single byte (`0..255`), `256` on timeout/EINTR, or `257` on read error. -/
+/-- Waits up to `timeoutMs` milliseconds for a single byte: the byte (`0..255`), `256` on
+timeout/EINTR, or `257` on read error. -/
 @[extern "lean_tty_read_byte"]
-opaque readByteRaw : IO UInt32
+opaque readByteRaw (timeoutMs : UInt32) : IO UInt32
 
-/-- Read one input for the key decoder: a byte, a timeout or the end of input. -/
-def readInput : IO KeyDecoder.Input :=
-  KeyDecoder.Input.ofCode <$> readByteRaw
+/-- Returns `true` if input is waiting to be read. -/
+@[extern "lean_tty_input_pending"]
+opaque inputPending : IO Bool
+
+/-- Read one input for the key decoder, waiting up to `timeoutMs` milliseconds: a byte, a
+timeout or the end of input. -/
+def readInput (timeoutMs : UInt32) : IO KeyDecoder.Input :=
+  KeyDecoder.Input.ofCode <$> readByteRaw timeoutMs
 
 /-- Current terminal size. -/
 def getViewport : IO Viewport := do

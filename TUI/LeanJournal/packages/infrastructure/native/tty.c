@@ -125,12 +125,22 @@ LEAN_EXPORT lean_obj_res lean_tty_poll_resized(void) {
   return lean_io_result_mk_ok(lean_box(was_resized));
 }
 
-/* Returns:
+/* Returns true if a byte can be read from stdin without waiting. */
+LEAN_EXPORT lean_obj_res lean_tty_input_pending(void) {
+  struct pollfd pfd;
+  pfd.fd = STDIN_FILENO;
+  pfd.events = POLLIN;
+  pfd.revents = 0;
+  uint8_t pending = (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) ? 1 : 0;
+  return lean_io_result_mk_ok(lean_box(pending));
+}
+
+/* Waits up to `timeout_ms` milliseconds for a byte. Returns:
  *   0..255 : byte read
  *   256    : timeout / interrupted (no byte available)
  *   257    : EOF, hangup, termination signal, or unrecoverable read error
  */
-LEAN_EXPORT lean_obj_res lean_tty_read_byte(void) {
+LEAN_EXPORT lean_obj_res lean_tty_read_byte(uint32_t timeout_ms) {
   if (g_terminated) {
     return lean_io_result_mk_ok(lean_box_uint32(257));
   }
@@ -138,7 +148,7 @@ LEAN_EXPORT lean_obj_res lean_tty_read_byte(void) {
   pfd.fd = STDIN_FILENO;
   pfd.events = POLLIN;
   pfd.revents = 0;
-  int ready = poll(&pfd, 1, 100);
+  int ready = poll(&pfd, 1, timeout_ms > 1000 ? 1000 : (int)timeout_ms);
   if (ready == 0) {
     return lean_io_result_mk_ok(lean_box_uint32(256));
   }

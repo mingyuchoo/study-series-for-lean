@@ -392,6 +392,9 @@ private def window (rows : Array Row) (focusStart focusEnd slots : Nat) : Array 
 avoiding a full-page visibility walk on large pages. -/
 private def nearby (page : Page) (selected slots : Nat) : Array Nat :=
   let blocks := page.blocks
+  -- The usual case reads only the blocks around the selection, wherever it is on the page.
+  if page.isShown selected then page.shownBefore selected slots ++ page.shownFrom selected slots
+  else
   Id.run do
     let mut visible : Array Nat := #[]
     let mut hideBelow : Option Nat := none

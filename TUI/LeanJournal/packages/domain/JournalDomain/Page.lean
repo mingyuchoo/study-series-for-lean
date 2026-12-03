@@ -86,6 +86,98 @@ def visible (p : Page) : Array Nat :=
       idx := idx + 1
     return out
 
+/-! ### Visibility around one block
+
+The questions asked on every key press and every frame — is this block folded away, which
+blocks are shown next to it — are answered here by looking at the neighbourhood of the
+block only, so that their cost does not grow with the length of the page. They rely on
+block levels being at least `1`, as parsing and every editing operation keep them. -/
+
+/-- The block that folds the block at `idx` away: its outermost folded ancestor. `none`
+when the block is shown (or does not exist). Walks back through the ancestors only, and
+stops at the top-level one. -/
+def foldedInto? (p : Page) (idx : Nat) : Option Nat :=
+  Id.run do
+    let mut floor := p.levelAt idx
+    let mut found : Option Nat := none
+    for k in [0:idx] do
+      if floor ≤ 1 then
+        break
+      if let some block := p.blocks[idx - 1 - k]? then
+        if block.level < floor then
+          floor := block.level
+          if block.collapsed then
+            found := some (idx - 1 - k)
+    return found
+
+/-- Whether the block at `idx` exists and is not folded away. -/
+def isShown (p : Page) (idx : Nat) : Bool :=
+  idx < p.size && (p.foldedInto? idx).isNone
+
+/-- The last block at or before `idx` that is never folded away: a top-level block, or
+the first block of the page. -/
+private def anchorAt (p : Page) (idx : Nat) : Nat :=
+  Id.run do
+    for k in [0:idx] do
+      if p.levelAt (idx - k) ≤ 1 then
+        return idx - k
+    return 0
+
+/-- The shown blocks in `[start, stop)`, given that the block at `start` is shown. -/
+private def shownIn (p : Page) (start stop : Nat) : Array Nat :=
+  Id.run do
+    let mut out : Array Nat := #[]
+    let mut hideBelow : Option Nat := none
+    for idx in [start:min stop p.size] do
+      if let some block := p.blocks[idx]? then
+        let hidden :=
+          match hideBelow with
+          | some level => block.level > level
+          | none => false
+        if !hidden then
+          out := out.push idx
+          hideBelow := if block.collapsed then some block.level else none
+    return out
+
+/-- The block at `idx`, which has to be shown, followed by up to `limit` shown blocks
+after it. -/
+def shownFrom (p : Page) (idx limit : Nat) : Array Nat :=
+  Id.run do
+    let mut out : Array Nat := #[idx]
+    let mut hideBelow : Option Nat :=
+      if ((p.get? idx).map Block.collapsed).getD false then some (p.levelAt idx) else none
+    for next in [idx + 1:p.size] do
+      if out.size > limit then
+        break
+      if let some block := p.blocks[next]? then
+        let hidden :=
+          match hideBelow with
+          | some level => block.level > level
+          | none => false
+        if !hidden then
+          out := out.push next
+          hideBelow := if block.collapsed then some block.level else none
+    return out
+
+/-- Up to `limit` shown blocks before the block at `idx` (which has to be shown), the
+nearest ones, in page order. Reads the page one top-level subtree at a time, going back
+only as far as it takes. -/
+def shownBefore (p : Page) (idx limit : Nat) : Array Nat :=
+  Id.run do
+    let mut chunks : List (Array Nat) := []
+    let mut got := 0
+    let mut stop := min idx p.size
+    for _ in [0:idx] do
+      if stop == 0 || got ≥ limit then
+        break
+      let start := p.anchorAt (stop - 1)
+      let chunk := p.shownIn start stop
+      chunks := chunk :: chunks
+      got := got + chunk.size
+      stop := start
+    let all := chunks.foldl (· ++ ·) #[]
+    return all.extract (all.size - limit) all.size
+
 /-- The closest earlier block on the same level, unless a shallower block comes first. -/
 def prevSibling? (p : Page) (idx : Nat) : Option Nat :=
   Id.run do

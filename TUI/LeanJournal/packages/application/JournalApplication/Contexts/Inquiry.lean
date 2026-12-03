@@ -22,7 +22,10 @@ private def makeRefMatcher (target : PageId) : String → Bool :=
         let trimmed := name.trimAscii
         trimmed.utf8ByteSize == tLen && trimmed.eqIgnoreAsciiCase tSlice
     else fun name => (PageId.ofTitle name).same target
-  | .journal _ => fun name => (PageId.ofTitle name).same target
+  | .journal _ =>
+    -- A name that reads as a date has a `-` (`2026-12-03`) or a space (`Dec 3rd, 2026`) in
+    -- it; tags and one-word page names are turned away before anything is parsed.
+    fun name => Text.containsByte2 name 45 32 && (PageId.ofTitle name).same target
 
 /-- Whether `block` contains a page reference matching `target`, avoiding `block.fullText`
 allocation in the common single-line case. -/

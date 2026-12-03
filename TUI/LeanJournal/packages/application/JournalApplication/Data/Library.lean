@@ -12,11 +12,23 @@ structure Document where
   disk : Page := {}
   deriving Repr, BEq, DecidableEq
 
+/-- Whether two blocks are equal, answered at once when they are the very same object in
+memory. -/
+def Block.identical (a b : Block) : Bool :=
+  withPtrEq a b (fun _ => decide (a = b)) (by simp)
+
 /-- Whether two pages are equal, answered at once when they are the very same object in
 memory. A page that was loaded or saved shares its content with its on-disk copy, so the
-common case costs nothing instead of a walk over every block of the page. -/
+common case costs nothing. An edited page still shares every block it did not touch with
+the page it was made from, so those are told to be equal by their address and only the
+blocks that were touched are compared in full. -/
 def Page.identical (a b : Page) : Bool :=
-  withPtrEq a b (fun _ => decide (a = b)) (by simp)
+  withPtrEq a b
+    (fun _ => decide (a.preamble = b.preamble) && Array.isEqv a.blocks b.blocks Block.identical)
+    (by
+      intro h
+      subst h
+      simp [Array.isEqv_eq_decide, Block.identical, withPtrEq])
 
 namespace Document
 
@@ -112,28 +124,64 @@ private def rescanBlockId? (docs : Array Document) (key : String) : Option (Nat 
             return some (docIdx, blockIdx)
     return none
 
-/-- Extract `(lowerId, blockIdx)` pairs for blocks in `page` that carry an `:id:`. -/
-private def pageBlockIds (page : Page) : Array (String × Nat) :=
+/-- `(lowerId, blockIdx)` for the blocks of `page` in `[start, stop)` that carry an `:id:`. -/
+private def pageBlockIds (page : Page) (start stop : Nat) : Array (String × Nat) :=
   Id.run do
     let mut out : Array (String × Nat) := #[]
-    for h : blockIdx in [0:page.blocks.size] do
-      if let some bid := page.blocks[blockIdx].id? then
-        out := out.push (bid.toLower, blockIdx)
+    for blockIdx in [start:min stop page.blocks.size] do
+      if let some block := page.blocks[blockIdx]? then
+        if let some bid := block.id? then
+          out := out.push (bid.toLower, blockIdx)
     return out
 
-/-- Incrementally update `byBlockId` when document `docIdx` replaces `oldPage` with `newPage`. -/
+/-- How many blocks at the front of `a` and `b` are the same. -/
+private def sharedPrefix (a b : Array Block) : Nat :=
+  Id.run do
+    let limit := min a.size b.size
+    for i in [0:limit] do
+      match a[i]?, b[i]? with
+      | some x, some y =>
+        if !Block.identical x y then
+          return i
+      | _, _ =>
+        return i
+    return limit
+
+/-- How many blocks at the back of `a` and `b` are the same, leaving the first `skip`
+blocks of each out. -/
+private def sharedSuffix (a b : Array Block) (skip : Nat) : Nat :=
+  Id.run do
+    let limit := min a.size b.size - skip
+    for k in [0:limit] do
+      match a[a.size - 1 - k]?, b[b.size - 1 - k]? with
+      | some x, some y =>
+        if !Block.identical x y then
+          return k
+      | _, _ =>
+        return k
+    return limit
+
+/-- Incrementally update `byBlockId` when document `docIdx` replaces `oldPage` with `newPage`.
+Only the part of the page that changed is read: the blocks both pages start with keep
+their ids and their positions, and so do the blocks both end with as long as the page
+kept its length (otherwise they moved, and their positions are recorded anew). -/
 private def updateBlockIds (docs : Array Document) (byBlockId : Std.HashMap String (Nat × Nat))
     (docIdx : Nat) (oldPage newPage : Page) : Std.HashMap String (Nat × Nat) :=
-  let oldIds := pageBlockIds oldPage
-  let newIds := pageBlockIds newPage
+  let start := sharedPrefix oldPage.blocks newPage.blocks
+  let kept :=
+    if oldPage.blocks.size == newPage.blocks.size then
+      sharedSuffix oldPage.blocks newPage.blocks start
+    else 0
+  let oldIds := pageBlockIds oldPage start (oldPage.blocks.size - kept)
+  let newIds := pageBlockIds newPage start (newPage.blocks.size - kept)
   if oldIds == newIds then byBlockId
   else
     Id.run do
       let mut m := byBlockId
-      -- Remove old ids owned by `docIdx`.
+      -- Remove old ids owned by the changed part of `docIdx`.
       for (k, _) in oldIds do
-        if let some (owner, _) := m[k]? then
-          if owner == docIdx then
+        if let some (owner, ownerBlock) := m[k]? then
+          if owner == docIdx && ownerBlock ≥ start then
             m := m.erase k
       -- Insert new ids from `docIdx`, respecting earliest `(docIdx, blockIdx)` order.
       for (k, bIdx) in newIds do

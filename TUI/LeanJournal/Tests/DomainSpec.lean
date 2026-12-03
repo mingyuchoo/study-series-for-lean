@@ -85,9 +85,38 @@ private def orgSuite : List (IO Bool) :=
     assertEq "displayBody hides drawers" (((Org.parse logseqText).get? 0).map Block.displayBody)
       (some ["SCHEDULED: <2026-12-05 Sat>"])]
 
+/-- A deeper outline, folded at the blocks picked by the bits of `mask`. -/
+private def foldedOutline (mask : Nat) : Page :=
+  let levels := [1, 2, 3, 3, 2, 1, 2, 2, 3, 1, 1, 2, 3, 4, 2]
+  let plain : Page := { blocks := (levels.map fun level => ({ level := level } : Block)).toArray }
+  (List.range levels.length).foldl
+    (fun acc idx => if (mask >>> idx) % 2 == 1 then acc.modify idx (·.setCollapsed true) else acc)
+    plain
+
+/-- Whether the questions answered from the neighbourhood of a block agree with the list
+of shown blocks worked out from the top of the page, for every block of `p`. -/
+private def localViewAgrees (p : Page) : Bool :=
+  let shown := p.visible
+  (List.range p.size).all fun idx =>
+    match shown.idxOf? idx with
+    | none =>
+      !p.isShown idx &&
+        (p.foldedInto? idx) == (shown.filter (· < idx)).back?
+    | some pos =>
+      p.isShown idx &&
+        [0, 1, 2, 5, 40].all fun limit =>
+          p.shownBefore idx limit == shown.extract (pos - limit) pos &&
+            p.shownFrom idx limit == shown.extract pos (pos + limit + 1)
+
 private def outlineSuite : List (IO Bool) :=
   let folded := page.modify 1 (·.setCollapsed true)
-  [assertEq "subtreeEnd spans the children" (page.subtreeEnd 1) 4,
+  [assertTrue "visibility around a block agrees with the whole-page walk, however it is folded"
+      ((List.range 2048).all fun mask => localViewAgrees (foldedOutline (mask * 13))),
+    assertEq "foldedInto? names the outermost folded ancestor"
+      ((foldedOutline 0b11).foldedInto? 3, (foldedOutline 0b10).foldedInto? 3,
+        (foldedOutline 0).foldedInto? 3)
+      (some 0, some 1, none),
+    assertEq "subtreeEnd spans the children" (page.subtreeEnd 1) 4,
     assertEq "subtreeEnd of a leaf" (page.subtreeEnd 4) 5,
     assertTrue "hasChildren" (page.hasChildren 1 && !page.hasChildren 0),
     assertEq "visible shows everything when unfolded" page.visible #[0, 1, 2, 3, 4],
