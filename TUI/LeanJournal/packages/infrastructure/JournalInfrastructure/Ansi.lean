@@ -49,6 +49,7 @@ def fgCode : Color → String
   | .cyan => "36"
   | .white => "37"
   | .brightBlack => "90"
+  | .brightBlue => "94"
   | .brightWhite => "97"
 
 def bgCode : Color → String
@@ -61,12 +62,16 @@ def bgCode : Color → String
   | .cyan => "46"
   | .white => "47"
   | .brightBlack => "100"
+  | .brightBlue => "104"
   | .brightWhite => "107"
 
 /-- SGR sequences that switch a style on (empty for the default style). -/
 def styleCodes (style : Style) : String :=
   (if style.reverse then csi "7m" else "") ++ (if style.bold then csi "1m" else "") ++
     (if style.dim then csi "2m" else "") ++
+    (if style.italic then csi "3m" else "") ++
+    (if style.underline then csi "4m" else "") ++
+    (if style.strike then csi "9m" else "") ++
     (style.fg.map (fun c => csi s!"{fgCode c}m")).getD "" ++
     (style.bg.map (fun c => csi s!"{bgCode c}m")).getD ""
 

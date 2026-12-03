@@ -19,7 +19,7 @@ def usageText : String :=
     ["LeanJournal — Logseq-style Org outliner and journal (pure Lean 4 + POSIX termios TUI)", "",
       "Usage: leanjournal [OPTIONS] [GRAPH_DIR]", "", "Options:",
       "  --graph <dir>           Graph directory holding journals/*.org and pages/*.org",
-      "                          (default: $LEANJOURNAL_GRAPH, else the current directory)",
+      "                          (default: $LEANJOURNAL_GRAPH, else ~/.lean-journal)",
       "  --keymap <helix|emacs>  Select initial keybinding profile (default: helix)",
       "  --helix                 Start with Helix Editor keybindings",
       "  --emacs                 Start with Emacs keybindings",

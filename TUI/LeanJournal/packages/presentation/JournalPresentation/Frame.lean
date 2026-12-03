@@ -13,6 +13,7 @@ inductive Color where
   | cyan
   | white
   | brightBlack
+  | brightBlue
   | brightWhite
   deriving Repr, BEq, DecidableEq
 
@@ -22,6 +23,9 @@ structure Style where
   bg : Option Color := none
   bold : Bool := false
   dim : Bool := false
+  italic : Bool := false
+  underline : Bool := false
+  strike : Bool := false
   reverse : Bool := false
   deriving Repr, BEq, DecidableEq
 

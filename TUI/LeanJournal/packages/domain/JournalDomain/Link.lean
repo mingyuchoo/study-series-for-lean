@@ -29,7 +29,7 @@ private def isExternal (target : String) : Bool :=
   Text.isInfix target "://" ||
     ["file:", "id:", "mailto:", "attachment:"].any (Text.hasPrefix target)
 
-private def isTagChar (c : Char) : Bool :=
+def isTagChar (c : Char) : Bool :=
   !c.isWhitespace && !",.;:!?()[]\"'#".toList.contains c
 
 private def flush (pending : List Char) (out : Array Segment) : Array Segment :=

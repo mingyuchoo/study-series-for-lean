@@ -81,6 +81,9 @@ def suite : List (IO Bool) :=
       (Ansi.csi "1m" ++ Ansi.csi "36m" ++ "hi" ++ Ansi.reset),
     assertEq "Ansi encoding preserves the visible text"
       ((stripAnsi snapshot).splitOn "\n" |>.map String.length) (List.replicate 24 80),
+    assertEq "Ansi encodes italic, underline and strike-through"
+      (Ansi.styleCodes { italic := true, underline := true, strike := true })
+      (Ansi.csi "3m" ++ Ansi.csi "4m" ++ Ansi.csi "9m"),
     assertTrue "Ansi.plain snapshot shows HELIX" ((snapshot.splitOn "HELIX · NOR").length > 1),
     assertTrue "Ansi.interactive omits clearToEndOfLine on full frame"
       (((Ansi.interactive frame).splitOn Ansi.clearToEndOfLine).length == 1)]

@@ -128,12 +128,80 @@ private def markerStyle : Marker → Style
   | .done => { fg := some .green, dim := true }
   | .canceled => { fg := some .brightBlack }
 
-/-- Heading text with page references picked out in colour. -/
-private def titleSpans (text : String) (base : Style) : List Span :=
-  (Link.segments text).map fun segment =>
-    match segment with
-    | .plain run => { text := sanitize run, style := base }
-    | .ref run _ => { text := sanitize run, style := { base with fg := some .cyan } }
+/-- Bullet glyphs by heading level, cycling as `org-bullets` does. -/
+private def levelBullet (level : Nat) : String :=
+  match (level - 1) % 4 with
+  | 0 => "◉"
+  | 1 => "○"
+  | 2 => "✸"
+  | _ => "✿"
+
+private def levelColor (level : Nat) : Color :=
+  match (level - 1) % 4 with
+  | 0 => .brightBlue
+  | 1 => .magenta
+  | 2 => .cyan
+  | _ => .green
+
+private def toneStyle : Tone → Style
+  | .plain => {}
+  | .code => { fg := some .green }
+  | .verbatim => { fg := some .yellow }
+  | .pageRef => { fg := some .cyan, underline := true }
+  | .link => { fg := some .brightBlue, underline := true }
+  | .timestamp => { fg := some .magenta }
+  | .priority => { fg := some .red, bold := true }
+  | .tag => { fg := some .brightBlack, italic := true }
+  | .keyword => { fg := some .brightBlack, bold := true }
+  | .bullet => { fg := some .cyan }
+  | .checkOpen => { fg := some .yellow, bold := true }
+  | .checkDone => { fg := some .green }
+  | .rule | .aux => { fg := some .brightBlack }
+
+/-- Table borders drawn with box characters: `|---+---|` becomes `├───┼───┤`. -/
+private def ruleText (text : String) : String :=
+  let chars := text.toList
+  let last := chars.length - 1
+  String.ofList
+    (chars.mapIdx fun idx c =>
+      match c with
+      | '|' =>
+        if chars.length == 1 then '│'
+        else if idx == 0 then '├' else if idx == last then '┤' else '┼'
+      | '+' => '┼'
+      | '-' => '─'
+      | other => other)
+
+/-- The glyphs a run is shown with. -/
+private def toneText (run : Inline) : String :=
+  match run.tone with
+  | .bullet => if ["-", "+", "*"].contains run.text then "•" else run.text
+  | .rule => ruleText run.text
+  | _ => sanitize run.text
+
+/-- An inline run drawn on top of `base`. -/
+private def inlineSpan (base : Style) (run : Inline) : Span :=
+  let tone := toneStyle run.tone
+  { text := toneText run,
+    style :=
+      { base with
+        fg := tone.fg <|> base.fg
+        bold := base.bold || tone.bold || run.bold
+        italic := base.italic || tone.italic || run.italic
+        underline := base.underline || tone.underline || run.underline
+        strike := base.strike || run.strike } }
+
+/-- Heading text with Org markup applied. A finished heading stays muted throughout. -/
+private def titleSpans (text : String) (base : Style) (muted : Bool) : List Span :=
+  (Markup.title text).map fun run =>
+    let span := inlineSpan base run
+    if muted then { span with style := { span.style with fg := base.fg } } else span
+
+/-- One body line with Org markup applied; quoted lines get a bar in the margin. -/
+private def bodySpans (line : BodyLine) : List Span :=
+  let margin : List Span :=
+    if line.role == .quote then [{ text := "┃ ", style := mutedStyle }] else []
+  margin ++ line.spans.map (inlineSpan {})
 
 /-- A row of the main area before it is boxed: its spans and the style of its padding. -/
 private abbrev Row :=
@@ -148,10 +216,12 @@ its visible body lines. -/
 private def blockRows (page : Page) (idx : Nat) (block : Block) (selected : Bool)
     (editing : Option Prompt) (innerWidth : Nat) : List Row :=
   let indent := repeatStr "  " (block.level - 1)
-  let bullet := if page.hasChildren idx then (if block.collapsed then "▸ " else "▾ ") else "• "
-  let lead : Span := { text := " " ++ indent ++ bullet, style := mutedStyle }
+  let tint := levelColor block.level
+  let bullet :=
+    if page.hasChildren idx && block.collapsed then "▸ " else levelBullet block.level ++ " "
+  let lead : Span := { text := " " ++ indent ++ bullet, style := { fg := some tint } }
   let done := block.marker == some .done || block.marker == some .canceled
-  let titleStyle : Style := if done then { fg := some .green, dim := true } else {}
+  let titleStyle : Style := if done then mutedStyle else { fg := some tint }
   let head : Row :=
     match selected, editing with
     | true, some prompt =>
@@ -161,11 +231,11 @@ private def blockRows (page : Page) (idx : Nat) (block : Block) (selected : Bool
         match block.marker with
         | some m => [{ text := m.label ++ " ", style := markerStyle m }]
         | none => []
-      let row : Row := (lead :: marker ++ titleSpans block.title titleStyle, {})
+      let row : Row := (lead :: marker ++ titleSpans block.title titleStyle done, {})
       if selected then highlight row else row
   let body : List Row :=
-    block.displayBody.map fun line =>
-      ([{ text := " " ++ indent ++ "  " ++ sanitize (Text.trim line), style := mutedStyle }], {})
+    (Markup.body block.displayBody).map fun line =>
+      ({ text := " " ++ indent ++ "  " } :: bodySpans line, {})
   head :: body
 
 /-- Pick the `slots` rows to show so that the rows in `[focusStart, focusEnd)` are in view. -/

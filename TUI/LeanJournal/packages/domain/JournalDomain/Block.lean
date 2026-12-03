@@ -139,24 +139,27 @@ def setCollapsed (b : Block) (value : Bool) : Block :=
     else
       { b with body := dropEmptyDrawer (b.body.filter fun line => Text.trim line != collapsedLine) }
 
-private def displayLines : List String → Bool → List String
-  | [], _ => []
-  | line :: rest, inDrawer =>
+private def displayLines : List String → Bool → Bool → List String
+  | [], _, _ => []
+  | line :: rest, inDrawer, inBlock =>
     let text := Text.trim line
     let chars := text.toList
-    if inDrawer then displayLines rest (text.toUpper != ":END:")
+    if inBlock then line :: displayLines rest false (!Text.hasPrefix text.toLower "#+end_")
     else
-      if text.isEmpty then displayLines rest false
+      if inDrawer then displayLines rest (text.toUpper != ":END:") false
       else
-        if
-            chars.length > 2 && chars.head? == some ':' && chars.getLast? == some ':' &&
-              chars.all (· != ' ') then
-          displayLines rest true
-        else line :: displayLines rest false
+        if text.isEmpty then displayLines rest false false
+        else
+          if
+              chars.length > 2 && chars.head? == some ':' && chars.getLast? == some ':' &&
+                chars.all (· != ' ') then
+            displayLines rest true false
+          else line :: displayLines rest false (Text.hasPrefix text.toLower "#+begin_")
 
-/-- Body lines worth showing: drawers and blank lines are left out. -/
+/-- Body lines worth showing: drawers and blank lines are left out, except inside
+`#+BEGIN_…` blocks, which are kept line for line. -/
 def displayBody (b : Block) : List String :=
-  displayLines b.body false
+  displayLines b.body false false
 
 /-! ### Planning (`SCHEDULED:` / `DEADLINE:`) -/
 

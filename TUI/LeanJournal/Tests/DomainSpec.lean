@@ -122,7 +122,63 @@ private def pageIdSuite : List (IO Bool) :=
     assertEq "ofTitle recognises ISO dates" (PageId.ofTitle "2026-12-03") (.journal today),
     assertTrue "page names compare case-insensitively" ((PageId.named "lean").same (.named "Lean"))]
 
+/-- Inline runs as `(text, tone)` pairs. -/
+private def tones (runs : List Inline) : List (String × Tone) :=
+  runs.map fun run => (run.text, run.tone)
+
+private def roles (lines : List String) : List LineRole :=
+  (Markup.body lines).map (·.role)
+
+private def bodyText (lines : List String) : List String :=
+  (Markup.body lines).map fun line => String.join (line.spans.map (·.text))
+
+private def markupSuite : List (IO Bool) :=
+  [assertEq "Markup hides emphasis markers" (Markup.inline "a *b* /c/ _d_ +e+ f")
+      [{ text := "a " }, { text := "b", bold := true }, { text := " " },
+        { text := "c", italic := true }, { text := " " }, { text := "d", underline := true },
+        { text := " " }, { text := "e", strike := true }, { text := " f" }],
+    assertEq "Markup reads code and verbatim" (tones (Markup.inline "=v= and ~c~"))
+      [("v", .verbatim), (" and ", .plain), ("c", .code)],
+    assertEq "Markup nests emphasis" (Markup.inline "*a /b/*")
+      [{ text := "a ", bold := true }, { text := "b", bold := true, italic := true }],
+    assertEq "Markup leaves arithmetic, paths and identifiers alone"
+      (Markup.inline "2 * 3 * 4, a/b/c, snake_case_name, 1 +2 and +3")
+      [{ text := "2 * 3 * 4, a/b/c, snake_case_name, 1 +2 and +3" }],
+    assertEq "Markup lets a Korean particle follow the marker" (Markup.inline "*굵게*는")
+      [{ text := "굵게", bold := true }, { text := "는" }],
+    assertEq "Markup shows links by their label"
+      (tones (Markup.inline "[[Page]] [[Other][label]] [[https://x.y][site]] #tag"))
+      [("Page", .pageRef), (" ", .plain), ("label", .pageRef), (" ", .plain), ("site", .link),
+        (" ", .plain), ("#tag", .pageRef)],
+    assertEq "Markup reads timestamps and priorities"
+      (tones (Markup.inline "[#A] due <2026-12-05 Sat> [2026-12-01 Tue] [x]"))
+      [("[#A]", .priority), (" due ", .plain), ("<2026-12-05 Sat>", .timestamp), (" ", .plain),
+        ("[2026-12-01 Tue]", .timestamp), (" [x]", .plain)],
+    assertEq "Markup.title splits heading tags" (tones (Markup.title "task :home:work:"))
+      [("task ", .plain), (":home:work:", .tag)],
+    assertEq "Markup.title keeps a lone colon word" (tones (Markup.title ":tag:"))
+      [(":tag:", .plain)],
+    assertEq "Markup.body classifies lines"
+      (roles
+        ["text", "- [ ] item", "1. one", "| a | b |", "|---+---|", "#+BEGIN_SRC lean", "- x",
+          "#+END_SRC", "#+BEGIN_QUOTE", "- x", "#+END_QUOTE", "# note", "#+KEY: v", ": fixed"])
+      [.text, .list, .list, .table, .table, .aux, .code, .aux, .aux, .quote, .aux, .aux, .aux,
+        .code],
+    assertEq "Markup.body reads checkboxes" (tones (((Markup.body ["- [X] done"]).headD {}).spans))
+      [("-", .bullet), (" ", .plain), ("[X]", .checkDone), (" done", .plain)],
+    assertEq "Markup.body picks out planning keywords"
+      (tones
+        (((Markup.body ["SCHEDULED: <2026-12-05 Sat> DEADLINE: <2026-12-06 Sun>"]).headD {}).spans))
+      [("SCHEDULED:", .keyword), (" ", .plain), ("<2026-12-05 Sat>", .timestamp), (" ", .plain),
+        ("DEADLINE:", .keyword), (" ", .plain), ("<2026-12-06 Sun>", .timestamp)],
+    assertEq "Markup.body drops shared indentation but keeps nesting and code"
+      (bodyText ["  - a", "    - b", "  #+begin_src", "    x := 1", "", "  #+end_src"])
+      ["- a", "  - b", "#+begin_src", "  x := 1", "", "#+end_src"],
+    assertEq "displayBody keeps blank lines inside blocks"
+      (({ body := ["", "#+BEGIN_SRC", "a", "", ":b:", "#+END_SRC", ""] } : Block).displayBody)
+      ["#+BEGIN_SRC", "a", "", ":b:", "#+END_SRC"]]
+
 def suite : List (IO Bool) :=
-  dateSuite ++ orgSuite ++ outlineSuite ++ pageIdSuite
+  dateSuite ++ orgSuite ++ outlineSuite ++ pageIdSuite ++ markupSuite
 
 end Tests.DomainSpec

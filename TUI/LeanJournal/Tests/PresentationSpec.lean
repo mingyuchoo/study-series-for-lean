@@ -16,6 +16,14 @@ private def linesOf (state : AppState) : Array Line :=
 private def showsText (lines : Array Line) (needle : String) : Bool :=
   lines.any fun line => (line.text.splitOn needle).length > 1
 
+/-- The style of the first span whose text is exactly `text`. -/
+private def styleOf (lines : Array Line) (text : String) : Option Style :=
+  (lines.toList.flatten.find? (·.text == text)).map (·.style)
+
+private def markupFiles : List (String × String) :=
+  [("journals/2026_12_03.org",
+      "* [#A] *bold* and ~code~ [[Page][label]] :home:\nSCHEDULED: <2026-12-05 Sat>\n- [X] item\n#+BEGIN_SRC lean\n  def f := 1\n#+END_SRC\n#+BEGIN_QUOTE\nquoted\n#+END_QUOTE\n| a | b |\n|---+---|\n** two\n*** three\n**** four\n***** five\n")]
+
 private def koreanFiles : List (String × String) :=
   [("journals/2026_12_03.org",
       "* 한글 블록 [[페이지]] 그리고 아주 긴 제목이 화면 너비를 넘어가도록 계속 이어서 적어 본다\n** 자식 블록\n본문 줄\n")]
@@ -40,6 +48,10 @@ def suite : List (IO Bool) :=
   let linesKorean := linesOf korean
   let linesKoreanEdit := linesOf (typeText (press korean [.char 'a']) "가나다라마바사아자차카타파하")
   let linesEmptyTiny := linesOf emptyTiny
+  let markup : AppState :=
+    .running (Session.initial { rows := 24, cols := 60 } .helix today markupFiles)
+  let linesMarkup := linesOf (press markup [.char 'j'])
+  let linesMarkupEdit := linesOf (press markup [.char 'a'])
   [assertEq "fitWidth exact length" (fitWidth "abc" 6).length 6,
     assertEq "truncate adds ellipsis" (truncate "abcdef" 4) "abc…",
     assertEq "displayWidth counts Hangul as two cells" (displayWidth "한글 ab") 7,
@@ -48,17 +60,16 @@ def suite : List (IO Bool) :=
     assertTrue "view shows the journal title" (showsText lines80x24 "Journal: Dec 3rd, 2026 (Thu)"),
     assertTrue "view Helix shows HELIX" (showsText lines80x24 "HELIX · NOR"),
     assertTrue "view Emacs shows EMACS" (showsText linesEm80x24 "EMACS · OUTLINE"),
-    assertTrue "view shows blocks with bullets"
-      (showsText lines80x24 "• TODO buy milk [[Groceries]]"),
+    assertTrue "view shows blocks with bullets" (showsText lines80x24 "◉ TODO buy milk Groceries"),
     assertTrue "view indents children under an open parent"
-      (showsText lines80x24 "▾ Study Lean #lean"),
+      (showsText lines80x24 "◉ Study Lean #lean" && showsText lines80x24 "  ○ DONE first proof"),
     assertTrue "view shows body lines" (showsText lines80x24 "body line"),
     assertTrue "view marks a folded block" (showsText linesFolded "▸ Study Lean #lean"),
     assertTrue "view hides folded children" !(showsText linesFolded "first proof"),
     assertTrue "view hides the fold property drawer" !(showsText linesFolded ":collapsed:"),
     assertTrue "view shows the unsaved marker" (showsText linesFolded "[+]"),
     assertTrue "view shows the insert mode badge" (showsText linesInput "HELIX · INS"),
-    assertTrue "view shows the draft in place" (showsText linesInput "• draft text"),
+    assertTrue "view shows the draft in place" (showsText linesInput "◉ draft text"),
     assertTrue "view shows the command prompt" (showsText linesCmd "│ :"),
     assertTrue "view shows a result list" (showsText linesResults "Agenda (2)"),
     assertEq "view Helix fills 24 rows" lines80x24.size 24,
@@ -84,6 +95,24 @@ def suite : List (IO Bool) :=
     assertTrue "editing keeps the end of a long draft in view" (showsText linesKoreanEdit "카타파하"),
     assertEq "view fits empty 7x40 height" linesEmptyTiny.size 7,
     assertTrue "view fits empty 7x40 width" (allLinesHaveWidth linesEmptyTiny 40),
+    assertTrue "view hides inline markers and link brackets"
+      (showsText linesMarkup "◉ [#A] bold and code label :home:"),
+    assertEq "view draws bold text bold" ((styleOf linesMarkup "bold").map (·.bold)) (some true),
+    assertEq "view colours code" ((styleOf linesMarkup "code").bind (·.fg)) (some .green),
+    assertEq "view underlines page references" ((styleOf linesMarkup "label").map (·.underline))
+      (some true),
+    assertTrue "view cycles bullets by level"
+      (showsText linesMarkup "  ○ two" && showsText linesMarkup "    ✸ three" &&
+        showsText linesMarkup "      ✿ four" &&
+        showsText linesMarkup "        ◉ five"),
+    assertTrue "view draws list bullets and checkboxes" (showsText linesMarkup "   • [X] item"),
+    assertTrue "view keeps the indentation of code" (showsText linesMarkup "     def f := 1"),
+    assertTrue "view marks quoted lines" (showsText linesMarkup "┃ quoted"),
+    assertTrue "view draws table borders"
+      (showsText linesMarkup "│ a │ b │" && showsText linesMarkup "├───┼───┤"),
+    assertTrue "view keeps its width with markup" (allLinesHaveWidth linesMarkup 60),
+    assertTrue "editing shows the raw markup"
+      (showsText linesMarkupEdit "[#A] *bold* and ~code~ [[Page][label]] :home:"),
     assertTrue "view hints at how to start an empty page"
       (showsText (linesOf (start .helix |> fun s => press s [.char ']'])) "Empty page")]
 

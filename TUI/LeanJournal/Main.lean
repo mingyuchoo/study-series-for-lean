@@ -6,13 +6,27 @@ import LeanJournal
 
 open LeanJournal JournalApplication JournalPresentation JournalInfrastructure
 
-/-- The graph directory: `--graph`, else `$LEANJOURNAL_GRAPH`, else the current directory. -/
+/-- The user's home directory (`$HOME`, or `%USERPROFILE%` on Windows). -/
+private def homeDir : IO (Option System.FilePath) := do
+  for name in ["HOME", "USERPROFILE"] do
+    if let some dir := (← IO.getEnv name).filter (!·.isEmpty) then
+      return some dir
+  return none
+
+/-- The graph directory: `--graph`, else `$LEANJOURNAL_GRAPH`, else `~/.lean-journal`
+(the current directory only when no home directory is known). -/
 private def graphRoot (opts : Cli.Options) : IO System.FilePath := do
   match opts.graph with
   | some dir =>
     return dir
   | none =>
-    return ((← IO.getEnv "LEANJOURNAL_GRAPH").filter (!·.isEmpty)).getD "."
+    match (← IO.getEnv "LEANJOURNAL_GRAPH").filter (!·.isEmpty) with
+    | some dir =>
+      return dir
+    | none =>
+      return match ← homeDir with
+        | some home => home / ".lean-journal"
+        | none => "."
 
 /-- Name shown in the title bar: the directory's own name. -/
 private def graphLabel (root : System.FilePath) : IO String := do
