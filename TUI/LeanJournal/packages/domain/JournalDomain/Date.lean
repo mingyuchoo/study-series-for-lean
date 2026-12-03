@@ -119,19 +119,26 @@ private def ofParts? (parts : List String) : Option Date :=
   | _ => none
 
 def ofIso? (raw : String) : Option Date :=
-  ofParts? ((Text.trim raw).splitOn "-")
+  let trimmed := raw.trimAscii
+  if trimmed.utf8ByteSize < 5 || !trimmed.contains '-' then none
+  else ofParts? (trimmed.toString.splitOn "-")
 
 def ofFileStem? (raw : String) : Option Date :=
-  ofParts? (raw.splitOn "_")
+  if raw.utf8ByteSize < 5 || !Text.containsByte raw 95 then none
+  else ofParts? (raw.splitOn "_")
 
 /-- Parse a journal page title such as `Dec 3rd, 2026`. -/
 def ofTitle? (raw : String) : Option Date :=
-  match (Text.trim raw).splitOn " " with
-  | [mon, dayToken, year] => do
-    let monthIdx ← monthNames.findIdx? fun name => name.toLower == mon.toLower
-    let day ← (String.ofList (dayToken.toList.takeWhile Char.isDigit)).toNat?
-    make? (← year.toNat?) (monthIdx + 1) day
-  | _ => none
+  let trimmed := raw.trimAscii
+  -- A journal title has at least 10 bytes ("Jan 1, 2026") and a space after the 3-letter month.
+  if trimmed.utf8ByteSize < 10 || !trimmed.contains ' ' then none
+  else
+    match trimmed.toString.splitOn " " with
+    | [mon, dayToken, year] => do
+      let monthIdx ← monthNames.findIdx? fun name => name.toSlice.eqIgnoreAsciiCase mon.toSlice
+      let day ← (String.ofList (dayToken.toList.takeWhile Char.isDigit)).toNat?
+      make? (← year.toNat?) (monthIdx + 1) day
+    | _ => none
 
 /-- Read a date typed by the user: `today`, `tomorrow`, `yesterday`, `+N` days,
 an ISO date, or a journal title. -/

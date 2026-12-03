@@ -23,10 +23,12 @@ the keys where it can be, since every lookup in the library compares ids this wa
 def same (a b : PageId) : Bool :=
   match a, b with
   | .journal x, .journal y => x.sameTitle y
-  | .named x, .named y => x.utf8ByteSize == y.utf8ByteSize && x.toLower == y.toLower
+  | .named x, .named y => x.utf8ByteSize == y.utf8ByteSize && x.toSlice.eqIgnoreAsciiCase y.toSlice
   | .journal date, .named name | .named name, .journal date =>
     -- A journal title is a three-letter month, a space and at least six more characters.
-    name.utf8ByteSize ≥ 10 && name.toUTF8[3]! == 32 && name.toLower == date.title.toLower
+    if h : 10 ≤ name.utf8ByteSize then
+      Text.byteAt name 3 (by omega) == 32 && name.toSlice.eqIgnoreAsciiCase date.title.toSlice
+    else false
 
 def isJournal : PageId → Bool
   | .journal _ => true
@@ -44,9 +46,8 @@ def path : PageId → String
   | .named name => s!"pages/{name.replace "/" "___"}.org"
 
 private def stem? (file : String) : Option String :=
-  let chars := file.toList
-  if ".org".toList.isSuffixOf chars && chars.length > 4 then
-    some (String.ofList (chars.take (chars.length - 4)))
+  if file.endsWith ".org" && file.utf8ByteSize > 4 then
+    some (String.Pos.Raw.extract file ⟨0⟩ ⟨file.utf8ByteSize - 4⟩)
   else none
 
 /-- The page stored at a graph-relative path, if the path follows the Logseq layout. -/

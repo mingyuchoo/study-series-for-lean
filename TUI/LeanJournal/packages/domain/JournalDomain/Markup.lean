@@ -72,15 +72,25 @@ private def flush (face : Inline) (pending : List Char) (out : Array Inline) : A
   if pending.isEmpty then out else out.push { face with text := String.ofList pending.reverse }
 
 /-- Whether an emphasis marker may open after `prev`. -/
+@[inline]
 private def preOk : Option Char → Bool
   | none => true
-  | some c => c.isWhitespace || "-({'\"".toList.contains c
+  | some c =>
+    match c with
+    | '-' | '(' | '{' | '\'' | '"' => true
+    | _ => c.isWhitespace
 
 /-- Whether an emphasis marker may close before `rest`. Unlike Org, any non-ASCII
 character is accepted too, so that a Korean particle may follow directly: `*굵게*는`. -/
+@[inline]
 private def postOk : List Char → Bool
   | [] => true
-  | c :: _ => c.isWhitespace || c.toNat > 127 || "-.,;:!?')}[\"".toList.contains c
+  | c :: _ =>
+    if c.toNat > 127 then true
+    else
+      match c with
+      | '-' | '.' | ',' | ';' | ':' | '!' | '?' | '\'' | ')' | '}' | '[' | '"' => true
+      | _ => c.isWhitespace
 
 /-- Split at the closing `marker`: the emphasised content and what follows it. -/
 private def closeAt (marker : Char) : List Char → List Char → Option (List Char × List Char)
@@ -125,9 +135,15 @@ private def timestamp? (open_ close : Char) (rest : List Char) : Option (Lexeme 
       (.atom (String.ofList (open_ :: content ++ [close])) .timestamp, after)
   else none
 
+@[inline]
+private def isEmphMarker (c : Char) : Bool :=
+  match c with
+  | '*' | '/' | '_' | '+' | '=' | '~' => true
+  | _ => false
+
 private def emphasis? (marker next : Char) (rest : List Char) (prev : Option Char) :
     Option (Lexeme × List Char) :=
-  if !"*/_+=~".toList.contains marker || !preOk prev || next.isWhitespace then none
+  if !isEmphMarker marker || !preOk prev || next.isWhitespace then none
   else
     (closeAt marker (next :: rest) []).map fun (content, after) =>
       if marker == '=' then (.atom (String.ofList content) .verbatim, after)
@@ -180,21 +196,47 @@ private def scan (fuel : Nat) (chars : List Char) (prev : Option Char) (face : I
       scan fuel after (some 'x') face [] inner
     | none => scan fuel rest (some c) face (c :: pending) out
 
+/-- Quick byte check: whether `text` contains any character that can start inline markup. -/
+private def hasInlineTrigger (text : String) : Bool :=
+  let len := text.utf8ByteSize
+  Id.run do
+    for i in [0:len] do
+      if h : i < len then
+        match Text.byteAt text i h with
+        | 91 | 40 | 60 | 35 | 42 | 47 | 95 | 43 | 61 | 126 => return true
+        | _ => pure ()
+    return false
+
 /-- Break inline text into runs, drawn on top of `face`. -/
 def inline (text : String) (face : Inline := { text := "" }) : List Inline :=
-  (scan (text.length + 1) text.toList none face [] #[]).toList
+  if text.isEmpty then []
+  else if !hasInlineTrigger text then [{ face with text }]
+  else (scan (text.length + 1) text.toList none face [] #[]).toList
+
+@[inline]
+private def isTagWordChar (c : Char) : Bool :=
+  if c.toNat > 127 then true
+  else
+    match c with
+    | '_' | '@' | '#' | '%' | ':' => true
+    | _ => c.isAlphanum
 
 private def isTagsWord (word : List Char) : Bool :=
   word.length ≥ 3 && word.head? == some ':' && word.getLast? == some ':' &&
-    word.all fun c => c.isAlphanum || c.toNat > 127 || "_@#%:".toList.contains c
+    word.all isTagWordChar
 
 /-- Split trailing heading tags (`:work:home:`) off a title. The first part keeps the
 whitespace that separated them. -/
 def splitTags (title : String) : String × String :=
-  let reversed := title.toList.reverse
-  let word := (reversed.takeWhile (!·.isWhitespace)).reverse
-  let head := (reversed.drop word.length).reverse
-  if isTagsWord word && head.any (!·.isWhitespace) then (String.ofList head, String.ofList word)
+  let len := title.utf8ByteSize
+  if h : 0 < len then
+    if Text.byteAt title (len - 1) (by omega) != 58 then (title, "")
+    else
+      let reversed := title.toList.reverse
+      let word := (reversed.takeWhile (!·.isWhitespace)).reverse
+      let head := (reversed.drop word.length).reverse
+      if isTagsWord word && head.any (!·.isWhitespace) then (String.ofList head, String.ofList word)
+      else (title, "")
   else (title, "")
 
 /-- The runs of a heading title. -/
@@ -217,28 +259,45 @@ private inductive Region where
   | quote
 
 private def indentOf (line : String) : Nat :=
-  (line.toList.takeWhile Char.isWhitespace).length
+  Id.run do
+    let mut pos : String.Pos.Raw := ⟨0⟩
+    let mut count := 0
+    while !pos.atEnd line do
+      let c := pos.get line
+      if c.isWhitespace then
+        count := count + 1
+        pos := pos.next line
+      else
+        break
+    return count
 
 private def lowerPrefix (text pre : String) : Bool :=
-  Text.hasPrefix text.toLower pre
+  Text.hasPrefixFoldLower text pre
 
 private def spaces (n : Nat) : List Inline :=
-  if n == 0 then [] else [{ text := String.ofList (List.replicate n ' ') }]
+  if n == 0 then [] else [{ text := "".pushn ' ' n }]
 
 private def planningKeywords : List String :=
   ["SCHEDULED:", "DEADLINE:", "CLOSED:"]
 
 /-- A planning line: its keywords picked out, the rest read as inline text. -/
 private def planning (text : String) : List Inline :=
-  let (out, pending) :=
-    (text.splitOn " ").foldl
-      (fun (acc : List Inline × List String) word =>
-        if planningKeywords.contains word then
-          let before := if acc.2.isEmpty then [] else inline (String.intercalate " " acc.2 ++ " ")
-          (acc.1 ++ before ++ [{ text := word, tone := .keyword }], [""])
-        else (acc.1, acc.2 ++ [word]))
-      ([], [])
-  out ++ (if pending.isEmpty then [] else inline (String.intercalate " " pending))
+  Id.run do
+    let mut out : Array Inline := #[]
+    let mut pending : Array String := #[]
+    for word in text.splitOn " " do
+      if word == "SCHEDULED:" || word == "DEADLINE:" || word == "CLOSED:" then
+        if !pending.isEmpty then
+          for run in inline (String.intercalate " " pending.toList ++ " ") do
+            out := out.push run
+        out := out.push { text := word, tone := .keyword }
+        pending := #[""]
+      else
+        pending := pending.push word
+    if !pending.isEmpty then
+      for run in inline (String.intercalate " " pending.toList) do
+        out := out.push run
+    return out.toList
 
 /-- The bullet of a list item (`-`, `+`, an indented `*`, `1.`, `1)`) and the rest. -/
 private def listBullet? (chars : List Char) (indented : Bool) : Option (String × List Char) :=
@@ -271,17 +330,23 @@ private def listItem (bullet : String) (rest : List Char) : List Inline :=
 
 /-- A table row: borders apart from cells. -/
 private def tableRow (text : String) : List Inline :=
-  if Text.hasPrefix text "|-" then [{ text, tone := .rule }]
+  if text.startsWith "|-" then [{ text, tone := .rule }]
   else
     let cells := text.splitOn "|"
     let bar : Inline := { text := "|", tone := .rule }
-    (cells.foldl (fun (acc : List Inline) cell => acc ++ inline cell ++ [bar]) []).dropLast
+    Id.run do
+      let mut out : Array Inline := #[]
+      for cell in cells do
+        for run in inline cell do
+          out := out.push run
+        out := out.push bar
+      if out.isEmpty then return [] else return (out.pop).toList
 
 private def keywordLine (text : String) : List Inline :=
-  match Text.findSub text.toList [':'] with
+  match Text.findSubByte text ":" with
   | some idx =>
-    let key := String.ofList (text.toList.take (idx + 1))
-    let value := String.ofList (text.toList.drop (idx + 1))
+    let key := String.Pos.Raw.extract text ⟨0⟩ ⟨idx + 1⟩
+    let value := String.Pos.Raw.extract text ⟨idx + 1⟩ ⟨text.utf8ByteSize⟩
     { text := key, tone := .keyword } :: inline value
   | none => [{ text, tone := .aux }]
 
@@ -291,33 +356,54 @@ private def plainLine (indent : Nat) (text : String) : BodyLine × Region :=
   if lowerPrefix text "#+begin_" then
     let name := (text.toLower.drop 8).toString
     let region :=
-      if ["src", "example", "export"].any (Text.hasPrefix name) then Region.code else Region.quote
+      if name.startsWith "src" || name.startsWith "example" || name.startsWith "export" then
+        Region.code
+      else Region.quote
     ({ role := .aux, spans := lead ++ [{ text, tone := .aux }] }, region)
   else
-    if Text.hasPrefix text "#+" then ({ role := .aux, spans := lead ++ keywordLine text }, .none)
+    if text.startsWith "#+" then ({ role := .aux, spans := lead ++ keywordLine text }, .none)
     else
-      if text == "#" || Text.hasPrefix text "# " then
+      if text == "#" || text.startsWith "# " then
         ({ role := .aux, spans := lead ++ [{ text, tone := .aux }] }, .none)
       else
-        if text == ":" || Text.hasPrefix text ": " then
+        if text == ":" || text.startsWith ": " then
           ({ role := .code, spans := lead ++ [{ text, tone := .code }] }, .none)
         else
-          if Text.hasPrefix text "|" then
+          if text.startsWith "|" then
             ({ role := .table, spans := lead ++ tableRow text }, .none)
           else
-            if planningKeywords.any (Text.hasPrefix text) then
+            if text.startsWith "SCHEDULED:" || text.startsWith "DEADLINE:" ||
+                text.startsWith "CLOSED:" then
               ({ role := .text, spans := lead ++ planning text }, .none)
             else
-              match listBullet? text.toList (indent > 0) with
-              | some (bullet, rest) =>
-                ({ role := .list, spans := lead ++ listItem bullet rest }, .none)
-              | none => ({ role := .text, spans := lead ++ inline text }, .none)
+              let mayBeList :=
+                if h : 0 < text.utf8ByteSize then
+                  let b := Text.byteAt text 0 h
+                  b == 45 || b == 43 || b == 42 || (48 ≤ b && b ≤ 57)
+                else false
+              if mayBeList then
+                match listBullet? text.toList (indent > 0) with
+                | some (bullet, rest) =>
+                  ({ role := .list, spans := lead ++ listItem bullet rest }, .none)
+                | none => ({ role := .text, spans := lead ++ inline text }, .none)
+              else ({ role := .text, spans := lead ++ inline text }, .none)
+
+private def dropChars (s : String) (n : Nat) : String :=
+  if n == 0 then s
+  else
+    Id.run do
+      let mut pos : String.Pos.Raw := ⟨0⟩
+      let mut rem := n
+      while rem > 0 && !pos.atEnd s do
+        pos := pos.next s
+        rem := rem - 1
+      return String.Pos.Raw.extract s pos ⟨s.utf8ByteSize⟩
 
 private def classify : List String → Nat → Region → List BodyLine
   | [], _, _ => []
   | line :: rest, base, region =>
-    let chars := line.toList
-    let indent := indentOf line - base
+    let lineIndent := indentOf line
+    let indent := lineIndent - base
     let text := Text.trim line
     match region with
     | .none =>
@@ -328,7 +414,7 @@ private def classify : List String → Nat → Region → List BodyLine
         { role := .aux, spans := spaces indent ++ [{ text, tone := .aux }] } ::
           classify rest base .none
       else
-        let kept := String.ofList (chars.drop (min base (indentOf line)))
+        let kept := dropChars line (min base lineIndent)
         { role := .code, spans := [{ text := kept, tone := .code }] } :: classify rest base .code
     | .quote =>
       if lowerPrefix text "#+end_" then

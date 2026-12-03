@@ -1,14 +1,43 @@
+import JournalDomain.Text
+
 /-! Block identifiers: UUIDs as Logseq writes them into a block's `:id:` property. -/
 
 namespace JournalDomain.Uuid
 
+@[inline]
 private def isHex (c : Char) : Bool :=
-  c.isDigit || "abcdefABCDEF".toList.contains c
+  let n := c.val
+  (48 ≤ n && n ≤ 57) || (97 ≤ n && n ≤ 102) || (65 ≤ n && n ≤ 70)
+
+@[inline]
+def isHexByte (b : UInt8) : Bool :=
+  (48 ≤ b && b ≤ 57) || (97 ≤ b && b ≤ 102) || (65 ≤ b && b ≤ 70)
 
 /-- Whether `chars` has the shape of a UUID: 8-4-4-4-12 hexadecimal digits. -/
 def isUuid (chars : List Char) : Bool :=
-  chars.length == 36 &&
-    (chars.mapIdx fun idx c => if [8, 13, 18, 23].contains idx then c == '-' else isHex c).all id
+  go chars 0
+where
+  go : List Char → Nat → Bool
+    | [], idx => idx == 36
+    | c :: rest, idx =>
+      if idx ≥ 36 then false
+      else
+        let ok := if idx == 8 || idx == 13 || idx == 18 || idx == 23 then c == '-' else isHex c
+        ok && go rest (idx + 1)
+
+/-- Whether the 36 bytes starting at `start` in `s` form a valid UUID (zero allocation). -/
+def isUuidAt (s : String) (start : Nat) : Bool :=
+  let len := s.utf8ByteSize
+  if len < start + 36 then false
+  else
+    Id.run do
+      for idx in [0:36] do
+        if h : start + idx < len then
+          let b := Text.byteAt s (start + idx) h
+          let ok := if idx == 8 || idx == 13 || idx == 18 || idx == 23 then b == 45 else isHexByte b
+          if !ok then
+            return false
+      return true
 
 /-- One round of the SplitMix64 output function. -/
 private def mix (z : UInt64) : UInt64 :=

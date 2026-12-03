@@ -37,7 +37,23 @@ def Valid (b : Board) : Prop :=
 
 /-- The selection moved up to the nearest block that is not folded away. -/
 def snapped (b : Board) : Nat :=
-  ((b.page.visible.filter (· ≤ b.selected)).back?).getD b.selected
+  let blocks := b.page.blocks
+  if blocks.isEmpty then b.selected
+  else
+    let limit := min (b.selected + 1) blocks.size
+    Id.run do
+      let mut lastVisible := b.selected
+      let mut hideBelow : Option Nat := none
+      for h : idx in [0:limit] do
+        let block := blocks[idx]'(by have : idx < limit := h.upper; omega)
+        let hidden :=
+          match hideBelow with
+          | some level => block.level > level
+          | none => false
+        if !hidden then
+          lastVisible := idx
+          hideBelow := if block.collapsed then some block.level else none
+      return lastVisible
 
 /-- Put the selection on a visible block and clamp it so that `Board.Valid` holds. -/
 def normalize (b : Board) : Board :=
@@ -58,19 +74,90 @@ def focused? (b : Board) : Option Block :=
 
 /-- Move the cursor by `count` visible blocks. -/
 def moveBy (b : Board) (direction : Direction) (count : Nat) : Board :=
-  let rows := b.page.visible
-  let pos := (rows.findIdx? (· == b.selected)).getD 0
-  let target :=
+  let blocks := b.page.blocks
+  if blocks.isEmpty then b
+  else
     match direction with
-    | .down => min (pos + count) (rows.size - 1)
-    | .up => pos - count
-  { b with selected := (rows[target]?).getD b.selected }
+    | .down =>
+      Id.run do
+        let mut hideBelow : Option Nat := none
+        let mut passed := false
+        let mut steps := 0
+        let mut lastVis := b.selected
+        let mut firstVis : Option Nat := none
+        let mut seenSelected := false
+        for h : idx in [0:blocks.size] do
+          let block := blocks[idx]
+          let hidden :=
+            match hideBelow with
+            | some level => block.level > level
+            | none => false
+          if !hidden then
+            if firstVis.isNone then
+              firstVis := some idx
+            if idx == b.selected then
+              seenSelected := true
+              passed := true
+              lastVis := idx
+              if count == 0 then
+                return { b with selected := idx }
+            else if passed then
+              lastVis := idx
+              steps := steps + 1
+              if steps == count then
+                return { b with selected := idx }
+            else
+              lastVis := idx
+            hideBelow := if block.collapsed then some block.level else none
+        if seenSelected then
+          return { b with selected := lastVis }
+        else
+          -- Mirror original fallback (`pos = 0`) when `b.selected` was not found in `visible`.
+          let rows := b.page.visible
+          let target := min count (rows.size - 1)
+          return { b with selected := (rows[target]?).getD b.selected }
+    | .up =>
+      Id.run do
+        let mut hideBelow : Option Nat := none
+        let mut vis : Array Nat := #[]
+        let mut foundPos : Option Nat := none
+        for h : idx in [0:blocks.size] do
+          let block := blocks[idx]
+          let hidden :=
+            match hideBelow with
+            | some level => block.level > level
+            | none => false
+          if !hidden then
+            if idx == b.selected then
+              foundPos := some vis.size
+              vis := vis.push idx
+              break
+            vis := vis.push idx
+            hideBelow := if block.collapsed then some block.level else none
+          if idx > b.selected then
+            break
+        let pos := foundPos.getD 0
+        let target := pos - count
+        return { b with selected := (vis[target]?).getD b.selected }
 
 def selectFirst (b : Board) : Board :=
   { b with selected := 0 }
 
 def selectLast (b : Board) : Board :=
-  { b with selected := (b.page.visible.back?).getD 0 }
+  let blocks := b.page.blocks
+  Id.run do
+    let mut hideBelow : Option Nat := none
+    let mut last := 0
+    for h : idx in [0:blocks.size] do
+      let block := blocks[idx]
+      let hidden :=
+        match hideBelow with
+        | some level => block.level > level
+        | none => false
+      if !hidden then
+        last := idx
+        hideBelow := if block.collapsed then some block.level else none
+    return { b with selected := last }
 
 end Board
 

@@ -423,6 +423,14 @@ private def machineSuite : List (IO Bool) :=
     assertEq "LineBuffer word kill returns the killed text"
       ((fun (b, killed) => (b.toString, killed)) (LineBuffer.ofString "foo bar").killWordBackward)
       ("foo ", "bar"),
+    assertEq "LineBuffer word forward kill and cursor movement"
+      ((fun (b, killed) => (b.toString, b.cursor, killed))
+        ((LineBuffer.atStart "alpha  beta gamma").moveWordForward.killWordForward))
+      ("alpha gamma", 5, "  beta"),
+    assertEq "LineBuffer moveHome and moveEnd preserve text"
+      (let b := (LineBuffer.ofString "hello world").moveHome.moveRight.insertChar 'X'
+       (b.moveEnd.insertChar '!').toString)
+      "hXello world!",
     assertEq "LineBuffer insertText respects the limit"
       ((LineBuffer.ofString "abcd").insertText "xyz" 5).toString "abcdx"]
 
@@ -460,7 +468,25 @@ private def contextSuite : List (IO Bool) :=
     assertEq "Inquiry.neighbourDay? finds the older and the newer day"
       (Inquiry.neighbourDay? [today, today.prev.prev] today.prev .earlier,
         Inquiry.neighbourDay? [today, today.prev.prev] today.prev .later)
-      (some today.prev.prev, some today)]
+      (some today.prev.prev, some today),
+    assertEq "Library block id index stays consistent across updates and duplicate fallback"
+      (let dupFiles :=
+         [("pages/First.org", s!"* first\n:PROPERTIES:\n:id: {targetId}\n:END:\n"),
+           ("pages/Second.org", s!"* second\n:PROPERTIES:\n:id: {targetId}\n:END:\n")]
+       let l0 := Library.ofFiles dupFiles
+       let before := (l0.findBlock? targetId).map fun (d, _, b) => (d.id.title, b.headText)
+       let l1 := l0.setPage (.named "First") (Org.parse "* first without id\n")
+       let afterRemove := (l1.findBlock? targetId).map fun (d, _, b) => (d.id.title, b.headText)
+       let l2 := l1.setPage (.named "First") (Org.parse s!"* restored\n:PROPERTIES:\n:id: {targetId}\n:END:\n")
+       let afterRestore := (l2.findBlock? targetId).map fun (d, _, b) => (d.id.title, b.headText)
+       (before, afterRemove, afterRestore))
+      (some ("First", "first"), some ("Second", "second"), some ("First", "restored")),
+    assertEq "Library dirtyCount tracks edits and saves"
+      (let l0 := library
+       let l1 := l0.setPage groceries (Org.parse "* changed\n")
+       let l2 := l1.markSaved groceries (Org.parse "* changed\n")
+       (l0.dirtyCount, l1.dirtyCount, l2.dirtyCount))
+      (0, 1, 0)]
 
 /-- State of a scripted, effect-free stand-in for the terminal and the file system. -/
 private structure Script where

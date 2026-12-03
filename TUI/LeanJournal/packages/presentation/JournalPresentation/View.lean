@@ -55,11 +55,20 @@ private def modeBadge (s : Session) : String :=
   | .outline, .emacs (.list .idle) => "OUTLINE"
 
 /-- The draft with its cursor shown in reverse video. When the text before the cursor
-does not fit into `avail` cells, its beginning is cut so that the cursor stays in view. -/
+does not fit into `avail` cells, its beginning is cut so that the cursor stays in view.
+Reads directly from `draft.beforeRev` so only the visible suffix is scanned. -/
 private def draftSpans (draft : LineBuffer) (avail : Nat) (style : Style) : List Span :=
-  let before :=
-    if displayWidth (String.ofList draft.before) + 2 ≤ avail then draft.before
-    else '…' :: takeWidthEnd draft.before (avail - 3)
+  let limit := avail - 2
+  let before : List Char :=
+    let rec fitCheck (chars : List Char) (used : Nat) (acc : List Char) : Option (List Char) :=
+      match chars with
+      | [] => some acc
+      | c :: rest =>
+        let next := used + charWidth c
+        if next ≤ limit then fitCheck rest next (c :: acc) else none
+    match fitCheck draft.beforeRev 0 [] with
+    | some full => full
+    | none => '…' :: (takeWidth draft.beforeRev (avail - 3)).reverse
   let (cursor, after) :=
     match draft.after with
     | [] => (" ", [])
@@ -185,9 +194,8 @@ private def helpSectionsFor : Keymap → List HelpSection
 private def helpKeyWidth : Nat :=
   18
 
-/-- The key reference of a keymap: a title, then each section as a blank row, its heading
-and one row per binding. -/
-private def helpRowsFor (keymap : Keymap) : Array (List Span) :=
+/-- Build the key reference rows of a keymap once. -/
+private def buildHelpRows (keymap : Keymap) : Array (List Span) :=
   let title : List Span :=
     [{ text := s!"  {keymap.label} keymap (Tab: show the {keymap.toggle.label} keymap)",
        style := editStyle }]
@@ -198,6 +206,17 @@ private def helpRowsFor (keymap : Keymap) : Array (List Span) :=
         [{ text := "    " ++ fitWidth keys helpKeyWidth, style := { fg := some .brightWhite } },
           { text := " " ++ action, style := { fg := some .white } }]
   (title :: (helpSectionsFor keymap).flatMap sectionRows).toArray
+
+private def helixHelpRows : Array (List Span) :=
+  buildHelpRows .helix
+
+private def emacsHelpRows : Array (List Span) :=
+  buildHelpRows .emacs
+
+/-- The key reference of a keymap: precomputed once per keymap. -/
+private def helpRowsFor : Keymap → Array (List Span)
+  | .helix => helixHelpRows
+  | .emacs => emacsHelpRows
 
 /-- Rows of a keymap's reference; `Keymap.helpRows` has to agree with it. -/
 def helpRowCount (keymap : Keymap) : Nat :=
@@ -369,19 +388,57 @@ private def window (rows : Array Row) (focusStart focusEnd slots : Nat) : Array 
   rows.extract start (start + slots)
 
 /-- The visible blocks of `page` that can reach a screen of `slots` rows showing the block
-`selected`. The window never starts more than `slots` rows above the end of the selected
-block, and every block takes at least one row, so blocks further up than `slots` places
-are left out: laying them out (markup, block references) would be work thrown away. -/
+`selected`. Stops scanning once `slots` visible blocks past `selected` have been collected,
+avoiding a full-page visibility walk on large pages. -/
 private def nearby (page : Page) (selected slots : Nat) : Array Nat :=
-  let visible := page.visible
-  let pos := (visible.findIdx? (· == selected)).getD 0
-  visible.extract (pos - slots) visible.size
+  let blocks := page.blocks
+  Id.run do
+    let mut visible : Array Nat := #[]
+    let mut hideBelow : Option Nat := none
+    let mut selectedPos : Option Nat := none
+    let mut afterCount := 0
+    for h : idx in [0:blocks.size] do
+      let block := blocks[idx]
+      let hidden :=
+        match hideBelow with
+        | some level => block.level > level
+        | none => false
+      if !hidden then
+        if idx == selected then
+          selectedPos := some visible.size
+        else if selectedPos.isSome then
+          afterCount := afterCount + 1
+        visible := visible.push idx
+        hideBelow := if block.collapsed then some block.level else none
+        if afterCount ≥ slots then
+          break
+    let pos := selectedPos.getD 0
+    return visible.extract (pos - slots) visible.size
+
+/-- Up to `limit` leading visible block indices of `page`, stopping early. -/
+private def visibleTake (page : Page) (limit : Nat) : Array Nat :=
+  let blocks := page.blocks
+  Id.run do
+    let mut out : Array Nat := #[]
+    let mut hideBelow : Option Nat := none
+    for h : idx in [0:blocks.size] do
+      if out.size ≥ limit then
+        break
+      let block := blocks[idx]
+      let hidden :=
+        match hideBelow with
+        | some level => block.level > level
+        | none => false
+      if !hidden then
+        out := out.push idx
+        hideBelow := if block.collapsed then some block.level else none
+    return out
 
 private def outlineRows (s : Session) (innerWidth slots : Nat) : Array Row :=
   Id.run do
     let page := s.board.page
     let editing := s.dialogue.prompt?.filter Prompt.isInline
-    let library := s.sync.library
+    let library := s.library
     let resolve : Resolver := fun id => (library.refText? id).map Wording.refText
     let mut rows : Array Row := #[]
     let mut focusStart := 0
@@ -395,7 +452,8 @@ private def outlineRows (s : Session) (innerWidth slots : Nat) : Array Row :=
         let selected := idx == s.board.selected
         if selected then
           focusStart := rows.size
-        rows := rows ++ (blockRows resolve page idx block selected editing innerWidth).toArray
+        for row in blockRows resolve page idx block selected editing innerWidth do
+          rows := rows.push row
         if selected then
           focusEnd := rows.size
           focused := true
@@ -413,13 +471,16 @@ header, older days following. Only as many days as it takes to fill the screen a
 private def feedRows (s : Session) (date : Date) (innerWidth slots : Nat) : Array Row :=
   Id.run do
     let editing := s.dialogue.prompt?.filter Prompt.isInline
-    let library := s.sync.library
+    let library := s.library
     let resolve : Resolver := fun id => (library.refText? id).map Wording.refText
     let mut rows : Array Row := #[]
     let mut focusStart := 0
     let mut focusEnd := 0
     let mut focused := false
-    for day in s.feedDays.filter (·.toNat ≤ date.toNat) do
+    let days := Inquiry.journalDays library (s.today :: [date])
+    for day in days do
+      if day.toNat > date.toNat then
+        continue
       let onBoard := day.toNat == date.toNat
       if !onBoard && rows.size ≥ focusEnd + slots then
         break
@@ -433,7 +494,9 @@ private def feedRows (s : Session) (date : Date) (innerWidth slots : Nat) : Arra
         rows := rows.push ([{ text := hint, style := mutedStyle }], {})
         if onBoard then
           focusEnd := rows.size
-      let shown := if onBoard then nearby page s.board.selected slots else page.visible
+      let shown :=
+        if onBoard then nearby page s.board.selected slots
+        else visibleTake page (focusEnd + slots - rows.size)
       for idx in shown do
         -- Rows beyond a full screen below the selected block are never shown.
         if (focused || !onBoard) && rows.size ≥ focusEnd + slots then
@@ -442,25 +505,36 @@ private def feedRows (s : Session) (date : Date) (innerWidth slots : Nat) : Arra
           let selected := onBoard && idx == s.board.selected
           if selected then
             focusStart := rows.size
-          rows :=
-            rows ++
-              (blockRows resolve page idx block selected (if onBoard then editing else none)
-                  innerWidth).toArray
+          for row in
+              blockRows resolve page idx block selected (if onBoard then editing else none)
+                innerWidth do
+            rows := rows.push row
           if selected then
             focusEnd := rows.size
             focused := true
     return window rows focusStart focusEnd slots
 
 private def resultRows (results : Results) (slots : Nat) : Array Row :=
-  let header : Row :=
-    ([{ text := s!"  {Wording.listing results.listing} ({results.hits.size})",
-        style := editStyle }],
-      {})
-  let hits : Array Row :=
-    results.hits.mapIdx fun idx hit =>
-      let row : Row := ([{ text := "  " ++ sanitize (Wording.hit hit) }], {})
-      if idx == results.selected then highlight row else row
-  window (#[header] ++ hits) (results.selected + 1) (results.selected + 2) slots
+  let totalRows := results.hits.size + 1
+  let focusStart := results.selected + 1
+  let focusEnd := results.selected + 2
+  let start := min focusStart (if focusEnd > slots then focusEnd - slots else 0)
+  let stop := min totalRows (start + slots)
+  Id.run do
+    let mut rows : Array Row := Array.mkEmpty (stop - start)
+    for rowIdx in [start:stop] do
+      if rowIdx == 0 then
+        rows :=
+          rows.push
+            ([{ text := s!"  {Wording.listing results.listing} ({results.hits.size})",
+                style := editStyle }],
+              {})
+      else
+        let hitIdx := rowIdx - 1
+        if let some hit := results.hits[hitIdx]? then
+          let row : Row := ([{ text := "  " ++ sanitize (Wording.hit hit) }], {})
+          rows := rows.push (if hitIdx == results.selected then highlight row else row)
+    return rows
 
 /-- The rows between the summary bar and the prompt/status area, each fitted to
 `innerWidth` cells (without the box borders). -/
@@ -504,15 +578,18 @@ bright and bold (yellow while unsaved), days without one are dim; today is under
 the day on the board is drawn in reverse. -/
 private def calendarRows (s : Session) : Array (List Span) :=
   let shown := s.calendarDay
-  let library := s.sync.library
-  let journals := s.journalDays
+  let library := s.library
   let gap : Span := { text := " " }
   let cell : Option Date → Span
     | none => { text := "  " }
     | some day =>
       let base : Style :=
-        if (library.get (.journal day)).dirty then { fg := some .yellow, bold := true }
-        else if journals.contains day then { fg := some .brightWhite, bold := true } else mutedStyle
+        match library.find? (.journal day) with
+        | some doc =>
+          if doc.dirty then { fg := some .yellow, bold := true }
+          else if doc.isPresent then { fg := some .brightWhite, bold := true }
+          else mutedStyle
+        | none => mutedStyle
       { text := if day.day < 10 then s!" {day.day}" else toString day.day
         style :=
           { base with
@@ -530,7 +607,7 @@ private def calendarRows (s : Session) : Array (List Span) :=
   ((header ++ weeks).map fun spans => fitSpans spans calendarWidth).toArray
 
 private def summary (s : Session) : String :=
-  let doc := s.document
+  let doc := s.library.get s.current
   let name :=
     match s.current with
     | .journal date =>
@@ -538,7 +615,7 @@ private def summary (s : Session) : String :=
       s!"{label}: {date.title} ({date.weekdayName})"
     | .named name => s!"Page: {name}"
   let modified := if doc.dirty then " [+]" else ""
-  let unsaved := s.dirtyDocs.size
+  let unsaved := s.library.dirtyCount
   let pending := if unsaved > 0 then s!", {unsaved} unsaved" else ""
   s!" {name}{modified}  |  {doc.page.size} blocks, {doc.page.openCount} open{pending}  |  {s.keymap.label} · {modeBadge s}"
 
@@ -553,6 +630,7 @@ private def commandLine (s : Session) (prompt : Prompt) (innerWidth : Nat) : Lin
 
 /-- Lay the session out as styled lines sized to the full terminal `(rows, cols)`. -/
 def lines (s : Session) : Array Line :=
+  let s := s.sync
   Id.run do
     let rows := s.viewport.rows
     let cols := s.viewport.cols

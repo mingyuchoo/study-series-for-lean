@@ -76,12 +76,29 @@ namespace Block
 
 /-- Split heading text into its workflow keyword and the rest. -/
 def parseHead (text : String) : Option Marker × String :=
-  let chars := text.toList
-  let word := chars.takeWhile (· != ' ')
-  match Marker.parse? (String.ofList word), chars.drop word.length with
-  | some marker, [] => (some marker, "")
-  | some marker, _ :: rest => (some marker, String.ofList rest)
-  | none, _ => (none, text)
+  let len := text.utf8ByteSize
+  if len == 0 then (none, text)
+  else
+    Id.run do
+      -- Workflow keywords are all ASCII uppercase of length 3..9.
+      let mut stop := len
+      let limit := min len 10
+      for i in [0:limit] do
+        if h : i < len then
+          let b := Text.byteAt text i h
+          if b == 32 then
+            stop := i
+            break
+          if b < 65 || b > 90 then
+            return (none, text)
+      if stop > 9 then
+        return (none, text)
+      let word := String.Pos.Raw.extract text ⟨0⟩ ⟨stop⟩
+      match Marker.parse? word with
+      | some marker =>
+        if stop == len then return (some marker, "")
+        else return (some marker, String.Pos.Raw.extract text ⟨stop + 1⟩ ⟨len⟩)
+      | none => return (none, text)
 
 /-- The heading as the user types it: keyword followed by the title. -/
 def headText (b : Block) : String :=
@@ -111,15 +128,16 @@ private def collapsedLine : String :=
   ":collapsed: true"
 
 private def isPlanningLine (line : String) : Bool :=
-  ["SCHEDULED:", "DEADLINE:", "CLOSED:"].any (Text.hasPrefix (Text.trim line))
+  let s := line.trimAscii
+  s.startsWith "SCHEDULED:" || s.startsWith "DEADLINE:" || s.startsWith "CLOSED:"
 
 /-- Whether the block's children are folded away. -/
 def collapsed (b : Block) : Bool :=
-  b.body.any fun line => Text.trim line == collapsedLine
+  b.body.any fun line => line.trimAscii == collapsedLine.toSlice
 
 private def dropEmptyDrawer : List String → List String
   | first :: second :: rest =>
-    if Text.trim first == ":PROPERTIES:" && Text.trim second == ":END:" then rest
+    if first.trimAscii == ":PROPERTIES:".toSlice && second.trimAscii == ":END:".toSlice then rest
     else first :: dropEmptyDrawer (second :: rest)
   | lines => lines
 
@@ -128,7 +146,7 @@ planning lines) when the block has none. -/
 private def addProperty (entry : String) : List String → List String
   | [] => [":PROPERTIES:", entry, ":END:"]
   | line :: rest =>
-    if Text.trim line == ":PROPERTIES:" then line :: entry :: rest
+    if line.trimAscii == ":PROPERTIES:".toSlice then line :: entry :: rest
     else
       if isPlanningLine line then line :: addProperty entry rest
       else ":PROPERTIES:" :: entry :: ":END:" :: line :: rest
@@ -139,45 +157,48 @@ def setCollapsed (b : Block) (value : Bool) : Block :=
   else
     if value then { b with body := addProperty collapsedLine b.body }
     else
-      { b with body := dropEmptyDrawer (b.body.filter fun line => Text.trim line != collapsedLine) }
+      { b with
+        body := dropEmptyDrawer (b.body.filter fun line => line.trimAscii != collapsedLine.toSlice) }
 
-/-- The lines inside the block's (first) properties drawer. -/
-private def drawerLines : List String → Bool → List String
-  | [], _ => []
+/-- Scan the block's first properties drawer for `:id:` without allocating intermediate strings. -/
+private def findIdInDrawer : List String → Bool → Option String
+  | [], _ => none
   | line :: rest, inside =>
-    let text := (Text.trim line).toUpper
-    if inside then if text == ":END:" then [] else line :: drawerLines rest true
-    else drawerLines rest (text == ":PROPERTIES:")
+    let trimmed := line.trimAscii
+    if inside then
+      if trimmed.eqIgnoreAsciiCase ":END:".toSlice then none
+      else if (trimmed.take 4).eqIgnoreAsciiCase ":id:".toSlice then
+        let value := (trimmed.drop 4).trimAscii
+        if value.isEmpty then findIdInDrawer rest true else some value.toString
+      else findIdInDrawer rest true
+    else findIdInDrawer rest (trimmed.eqIgnoreAsciiCase ":PROPERTIES:".toSlice)
 
 /-- The block's `:id:` property: the name `((id))` references find it by. -/
 def id? (b : Block) : Option String :=
-  (drawerLines b.body false).findSome? fun line =>
-    let chars := (Text.trim line).toList
-    if (String.ofList (chars.take 4)).toLower == ":id:" then
-      let value := Text.trim (String.ofList (chars.drop 4))
-      if value.isEmpty then none else some value
-    else none
+  findIdInDrawer b.body false
 
 /-- Give the block an `:id:` property, unless it already has one. -/
 def withId (b : Block) (id : String) : Block :=
   if b.id?.isSome then b else { b with body := addProperty s!":id: {id}" b.body }
 
+/-- Whether a trimmed line has the shape `:NAME:` (a drawer header, > 2 chars, no spaces). -/
+private def isDrawerStart (s : String.Slice) : Bool :=
+  s.utf8ByteSize > 2 && s.startsWith ":" && s.endsWith ":" && !s.contains ' '
+
 private def displayLines : List String → Bool → Bool → List String
   | [], _, _ => []
   | line :: rest, inDrawer, inBlock =>
-    let text := Text.trim line
-    let chars := text.toList
-    if inBlock then line :: displayLines rest false (!Text.hasPrefix text.toLower "#+end_")
+    let text := line.trimAscii
+    if inBlock then
+      line :: displayLines rest false (!(text.take 6).eqIgnoreAsciiCase "#+end_".toSlice)
     else
-      if inDrawer then displayLines rest (text.toUpper != ":END:") false
+      if inDrawer then displayLines rest (!text.eqIgnoreAsciiCase ":END:".toSlice) false
       else
         if text.isEmpty then displayLines rest false false
         else
-          if
-              chars.length > 2 && chars.head? == some ':' && chars.getLast? == some ':' &&
-                chars.all (· != ' ') then
-            displayLines rest true false
-          else line :: displayLines rest false (Text.hasPrefix text.toLower "#+begin_")
+          if isDrawerStart text then displayLines rest true false
+          else
+            line :: displayLines rest false ((text.take 8).eqIgnoreAsciiCase "#+begin_".toSlice)
 
 /-- Body lines worth showing: drawers and blank lines are left out, except inside
 `#+BEGIN_…` blocks, which are kept line for line. -/
@@ -186,15 +207,24 @@ def displayBody (b : Block) : List String :=
 
 /-! ### Planning (`SCHEDULED:` / `DEADLINE:`) -/
 
+private def planningPrefixStr : Planning → String
+  | .scheduled => "SCHEDULED: <"
+  | .deadline => "DEADLINE: <"
+
 private def planningPrefix (kind : Planning) : List Char :=
-  (kind.keyword ++ ": <").toList
+  (planningPrefixStr kind).toList
 
 /-- The date of the block's `SCHEDULED:` or `DEADLINE:` timestamp. -/
 def planned? (b : Block) (kind : Planning) : Option Date :=
+  let pre := planningPrefixStr kind
+  let preLen := pre.utf8ByteSize
   b.body.findSome? fun line =>
-    let chars := line.toList
-    (Text.findSub chars (planningPrefix kind)).bind fun idx =>
-      Date.ofIso? (String.ofList ((chars.drop (idx + (planningPrefix kind).length)).take 10))
+    (Text.findSubByte line pre).bind fun idx =>
+      let start := idx + preLen
+      let stop := start + 10
+      if stop ≤ line.utf8ByteSize then
+        Date.ofIso? (String.Pos.Raw.extract line ⟨start⟩ ⟨stop⟩)
+      else none
 
 /-- Rewrite the first line carrying a `kind` timestamp; `none` when no line has one. -/
 private def replan (kind : Planning) (stamp : String) : List String → Option (List String)

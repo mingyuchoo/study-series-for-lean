@@ -65,22 +65,66 @@ def bgCode : Color → String
   | .brightBlue => "104"
   | .brightWhite => "107"
 
+private def fgSeq : Color → String
+  | .black => "\x1b[30m"
+  | .red => "\x1b[31m"
+  | .green => "\x1b[32m"
+  | .yellow => "\x1b[33m"
+  | .blue => "\x1b[34m"
+  | .magenta => "\x1b[35m"
+  | .cyan => "\x1b[36m"
+  | .white => "\x1b[37m"
+  | .brightBlack => "\x1b[90m"
+  | .brightBlue => "\x1b[94m"
+  | .brightWhite => "\x1b[97m"
+
+private def bgSeq : Color → String
+  | .black => "\x1b[40m"
+  | .red => "\x1b[41m"
+  | .green => "\x1b[42m"
+  | .yellow => "\x1b[43m"
+  | .blue => "\x1b[44m"
+  | .magenta => "\x1b[45m"
+  | .cyan => "\x1b[46m"
+  | .white => "\x1b[47m"
+  | .brightBlack => "\x1b[100m"
+  | .brightBlue => "\x1b[104m"
+  | .brightWhite => "\x1b[107m"
+
+@[inline]
+private def hasStyle (style : Style) : Bool :=
+  style.reverse || style.bold || style.dim || style.italic || style.underline || style.strike ||
+    style.fg.isSome || style.bg.isSome
+
+private def appendStyleCodes (out : String) (style : Style) : String :=
+  let out := if style.reverse then out ++ "\x1b[7m" else out
+  let out := if style.bold then out ++ "\x1b[1m" else out
+  let out := if style.dim then out ++ "\x1b[2m" else out
+  let out := if style.italic then out ++ "\x1b[3m" else out
+  let out := if style.underline then out ++ "\x1b[4m" else out
+  let out := if style.strike then out ++ "\x1b[9m" else out
+  let out := match style.fg with | some c => out ++ fgSeq c | none => out
+  match style.bg with | some c => out ++ bgSeq c | none => out
+
 /-- SGR sequences that switch a style on (empty for the default style). -/
 def styleCodes (style : Style) : String :=
-  (if style.reverse then csi "7m" else "") ++ (if style.bold then csi "1m" else "") ++
-    (if style.dim then csi "2m" else "") ++
-    (if style.italic then csi "3m" else "") ++
-    (if style.underline then csi "4m" else "") ++
-    (if style.strike then csi "9m" else "") ++
-    (style.fg.map (fun c => csi s!"{fgCode c}m")).getD "" ++
-    (style.bg.map (fun c => csi s!"{bgCode c}m")).getD ""
+  if !hasStyle style then "" else appendStyleCodes "" style
+
+private def appendSpan (out : String) (span : Span) : String :=
+  if !hasStyle span.style then out ++ span.text
+  else
+    let out := appendStyleCodes out span.style
+    let out := out ++ span.text
+    out ++ "\x1b[0m"
+
+private def appendLine (out : String) (line : Line) : String :=
+  line.foldl appendSpan out
 
 def encodeSpan (span : Span) : String :=
-  let codes := styleCodes span.style
-  if codes.isEmpty then span.text else codes ++ span.text ++ reset
+  appendSpan "" span
 
 def encodeLine (line : Line) : String :=
-  String.join (line.map encodeSpan)
+  appendLine "" line
 
 /-- A flicker-free full-screen frame for raw terminal mode: each line is drawn in place,
 and rows the frame does not cover are erased. -/
@@ -88,13 +132,27 @@ def interactive (frame : Frame) : String :=
   Id.run do
     let mut out := ""
     for h : i in [0:frame.lines.size] do
-      out := out ++ moveTo (i + 1) 1 ++ encodeLine frame.lines[i]
+      out := out ++ "\x1b["
+      out := out ++ toString (i + 1)
+      out := out ++ ";1H"
+      out := appendLine out frame.lines[i]
     for r in [frame.lines.size:frame.rows] do
-      out := out ++ moveTo (r + 1) 1 ++ clearToEndOfLine
-    return out ++ moveTo 1 1
+      out := out ++ "\x1b["
+      out := out ++ toString (r + 1)
+      out := out ++ ";1H\x1b[K"
+    out := out ++ "\x1b[1;1H"
+    return out
 
 /-- A static newline-separated snapshot (for non-TTY output and `--snapshot`). -/
 def plain (frame : Frame) : String :=
-  String.intercalate "\n" (frame.lines.toList.map encodeLine)
+  if frame.lines.isEmpty then ""
+  else
+    Id.run do
+      let mut out := ""
+      for h : i in [0:frame.lines.size] do
+        if i > 0 then
+          out := out.push '\n'
+        out := appendLine out frame.lines[i]
+      return out
 
 end JournalTerminal.Ansi

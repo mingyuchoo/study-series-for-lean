@@ -28,11 +28,14 @@ private def targetOf (content : List Char) : String :=
 
 /-- Targets that point outside the graph rather than at a page. -/
 private def isExternal (target : String) : Bool :=
-  Text.isInfix target "://" ||
-    ["file:", "id:", "mailto:", "attachment:"].any (Text.hasPrefix target)
+  Text.isInfix target "://" || target.startsWith "file:" || target.startsWith "id:" ||
+    target.startsWith "mailto:" || target.startsWith "attachment:"
 
+@[inline]
 def isTagChar (c : Char) : Bool :=
-  !c.isWhitespace && !",.;:!?()[]\"'#".toList.contains c
+  match c with
+  | ',' | '.' | ';' | ':' | '!' | '?' | '(' | ')' | '[' | ']' | '"' | '\'' | '#' => false
+  | _ => !c.isWhitespace
 
 private def flush (pending : List Char) (out : Array Segment) : Array Segment :=
   if pending.isEmpty then out else out.push (.plain (String.ofList pending.reverse))
@@ -61,16 +64,84 @@ private def scan (fuel : Nat) (chars : List Char) (boundary : Bool) (pending : L
 
 /-- Break inline text into plain runs and page references. -/
 def segments (text : String) : List Segment :=
-  (scan (text.length + 1) text.toList true [] #[]).toList
+  if text.isEmpty then []
+  else if !Text.containsByte2 text 91 35 then [.plain text]
+  else (scan (text.length + 1) text.toList true [] #[]).toList
 
 /-- Names of the pages `text` refers to, without duplicates (ignoring case). -/
 def refs (text : String) : List String :=
-  (segments text).foldl
-    (fun acc segment =>
-      match segment with
-      | .ref _ target => if acc.any (·.toLower == target.toLower) then acc else acc ++ [target]
-      | .plain _ => acc)
-    []
+  if !Text.containsByte2 text 91 35 then []
+  else
+    Id.run do
+      let mut out : Array String := #[]
+      for segment in segments text do
+        if let .ref _ target := segment then
+          let targetSlice := target.toSlice
+          if !out.any fun existing => existing.toSlice.eqIgnoreAsciiCase targetSlice then
+            out := out.push target
+      return out.toList
+
+/-- Whether any page reference in `text` satisfies `pred`, without allocating segments
+or deduplicating when the text contains no link delimiters. -/
+def anyRef (text : String) (pred : String → Bool) : Bool :=
+  if !Text.containsByte2 text 91 35 then false
+  else
+    Id.run do
+      let len := text.utf8ByteSize
+      let mut i := 0
+      let mut boundary := true
+      while i < len do
+        if h : i < len then
+          let b := Text.byteAt text i h
+          if b == 91 then -- '['
+            if hNext : i + 1 < len then
+              if Text.byteAt text (i + 1) hNext == 91 then
+                if let some closeIdx := Text.findSubByte text "]]" (i + 2) then
+                  let targetEnd :=
+                    match Text.findSubByte text "][" (i + 2) with
+                    | some sep => if sep < closeIdx then sep else closeIdx
+                    | none => closeIdx
+                  let target := (String.Pos.Raw.extract text ⟨i + 2⟩ ⟨targetEnd⟩).trimAscii.toString
+                  if !target.isEmpty && !isExternal target then
+                    if pred target then
+                      return true
+                    i := closeIdx + 2
+                    boundary := false
+                    continue
+            boundary := false
+            i := i + 1
+          else if b == 35 && boundary then -- '#'
+            let start := i + 1
+            if hFirst : start < len then
+              if Text.byteAt text start hFirst != 43 then -- not '+'
+                let mut pos : String.Pos.Raw := ⟨start⟩
+                while !pos.atEnd text do
+                  let c := pos.get text
+                  if isTagChar c then
+                    pos := pos.next text
+                  else
+                    break
+                if pos.byteIdx > start then
+                  let tag := String.Pos.Raw.extract text ⟨start⟩ pos
+                  if pred tag then
+                    return true
+                  i := pos.byteIdx
+                  boundary := false
+                  continue
+            boundary := false
+            i := i + 1
+          else
+            if b < 128 then
+              boundary := b == 32 || b == 9 || b == 10 || b == 13 || b == 40
+              i := i + 1
+            else
+              let pos : String.Pos.Raw := ⟨i⟩
+              let c := pos.get text
+              boundary := c.isWhitespace
+              i := (pos.next text).byteIdx
+        else
+          break
+      return false
 
 /-- Read `uuid))`, the rest of a block reference after its opening `((`: the id and what
 follows the closing parentheses. -/
@@ -80,19 +151,64 @@ def blockRef? (rest : List Char) : Option (String × List Char) :=
     some (String.ofList id, rest.drop 38)
   else none
 
-private def scanBlockRefs : List Char → List String
-  | [] => []
-  | c :: rest =>
-    if c == '(' && rest.head? == some '(' then
-      match blockRef? (rest.drop 1) with
-      | some (id, _) => id :: scanBlockRefs rest
-      | none => scanBlockRefs rest
-    else scanBlockRefs rest
-
 /-- Ids of the blocks `text` refers to with `((uuid))`, without duplicates (ignoring case). -/
 def blockRefs (text : String) : List String :=
-  (scanBlockRefs text.toList).foldl
-    (fun acc id => if acc.any (·.toLower == id.toLower) then acc else acc ++ [id]) []
+  let len := text.utf8ByteSize
+  if len < 40 then []
+  else
+    Id.run do
+      let mut out : Array String := #[]
+      let mut i := 0
+      let limit := len - 39
+      while i < limit do
+        if h0 : i < len then
+          if Text.byteAt text i h0 == 40 then
+            if h1 : i + 1 < len then
+              if Text.byteAt text (i + 1) h1 == 40 then
+                if h38 : i + 38 < len then
+                  if h39 : i + 39 < len then
+                    if Text.byteAt text (i + 38) h38 == 41 && Text.byteAt text (i + 39) h39 == 41 &&
+                        Uuid.isUuidAt text (i + 2) then
+                      let id := String.Pos.Raw.extract text ⟨i + 2⟩ ⟨i + 38⟩
+                      let idSlice := id.toSlice
+                      if !out.any fun existing => existing.toSlice.eqIgnoreAsciiCase idSlice then
+                        out := out.push id
+        i := i + 1
+      return out.toList
+
+/-- Whether `text` contains a `((uuid))` reference matching `lowerId` (already lowercased),
+with zero heap allocation. -/
+def hasBlockRefLower (text lowerId : String) : Bool :=
+  let len := text.utf8ByteSize
+  if hl : lowerId.utf8ByteSize = 36 then
+    if len < 40 then false
+    else
+      Id.run do
+        let limit := len - 39
+        let first := Text.byteAt lowerId 0 (by omega)
+        for i in [0:limit] do
+          if h0 : i < len then
+            if Text.byteAt text i h0 == 40 then
+              if h1 : i + 1 < len then
+                if Text.byteAt text (i + 1) h1 == 40 then
+                  if h2 : i + 2 < len then
+                    if Text.asciiLowerByte (Text.byteAt text (i + 2) h2) == first then
+                      if h38 : i + 38 < len then
+                        if h39 : i + 39 < len then
+                          if Text.byteAt text (i + 38) h38 == 41 &&
+                              Text.byteAt text (i + 39) h39 == 41 then
+                            let mut ok := true
+                            for j in [1:36] do
+                              if hj : i + 2 + j < len then
+                                if hlj : j < 36 then
+                                  if Text.asciiLowerByte (Text.byteAt text (i + 2 + j) hj) !=
+                                      Text.byteAt lowerId j (by omega) then
+                                    ok := false
+                                    break
+                            if ok then
+                              return true
+        return false
+  else false
 
 end Link
 

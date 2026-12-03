@@ -59,8 +59,12 @@ def modify (p : Page) (idx : Nat) (f : Block → Block) : Page :=
   { p with blocks := p.blocks.modify idx f }
 
 private def mapRange (p : Page) (start stop : Nat) (f : Block → Block) : Page :=
-  { p with
-    blocks := p.blocks.mapIdx fun i block => if start ≤ i && i < stop then f block else block }
+  let hi := min stop p.size
+  Id.run do
+    let mut blocks := p.blocks
+    for i in [start:hi] do
+      blocks := blocks.modify i f
+    return { p with blocks }
 
 def hasChildren (p : Page) (idx : Nat) : Bool :=
   idx < p.size && p.levelAt (idx + 1) > p.levelAt idx
@@ -97,7 +101,8 @@ def prevSibling? (p : Page) (idx : Nat) : Option Nat :=
 
 /-- Index of the block whose `:id:` property is `id` (ignoring case). -/
 def findId? (p : Page) (id : String) : Option Nat :=
-  p.blocks.findIdx? fun block => block.id?.any (·.toLower == id.toLower)
+  let target := id.toSlice
+  p.blocks.findIdx? fun block => block.id?.any fun bid => bid.toSlice.eqIgnoreAsciiCase target
 
 /-- Count blocks whose workflow keyword is still open. -/
 def openCount (p : Page) : Nat :=
