@@ -1,0 +1,79 @@
+import JournalInfrastructure
+import JournalPresentation
+import Tests.Harness
+
+/-! Infrastructure layer (pure parts only): key decoding and ANSI encoding. -/
+
+namespace Tests.InfrastructureSpec
+
+open JournalApplication JournalPresentation JournalInfrastructure
+open JournalInfrastructure.KeyDecoder
+
+/-- Compile-time proofs: ANSI CSI, Meta/Alt, and Emacs Ctrl key decoding. -/
+example : decodeBytes [27, 91, 65] = .key .up :=
+  rfl
+
+example : decodeBytes [27, 91, 66] = .key .down :=
+  rfl
+
+example : decodeBytes [27, 91, 51, 126] = .key .delete :=
+  rfl
+
+example : decodeBytes [27, 91, 53, 126] = .key .pageUp :=
+  rfl
+
+example : decodeBytes [27, 91, 54, 126] = .key .pageDown :=
+  rfl
+
+example : decodeBytes [27, 120] = .key (.alt 'x') :=
+  rfl
+
+example : decodeBytes [27, 60] = .key (.alt '<') :=
+  rfl
+
+example : decodeBytes [27, 127] = .key .altBackspace :=
+  rfl
+
+example : decodeBytes [31] = .key (.ctrl '/') :=
+  rfl
+
+private def stripAnsi (s : String) : String :=
+  Id.run do
+    let mut out : List Char := []
+    let mut inEsc := false
+    let mut inCsi := false
+    for c in s.toList do
+      if inCsi then
+        if c.toNat >= 0x40 && c.toNat <= 0x7E then
+          inCsi := false
+      else if inEsc then
+        if c == '[' then
+          inCsi := true
+        inEsc := false
+      else if c.toNat == 27 then
+        inEsc := true
+      else
+        out := c :: out
+    return String.ofList out.reverse
+
+def suite : List (IO Bool) :=
+  let frame := View.frame (sess (start .helix 40 120))
+  let styled : Span := { text := "hi", style := { fg := some .cyan, bold := true } }
+  let snapshot := Ansi.plain (View.frame (sess (start .helix)))
+  [assertEq "decode Ctrl+C" (decodeBytes [3]) (.key (.ctrl 'c')),
+    assertEq "decode Ctrl+H" (decodeBytes [8]) (.key (.ctrl 'h')),
+    assertEq "decode Backspace (127)" (decodeBytes [127]) (.key .backspace),
+    assertEq "decode Enter" (decodeBytes [13]) (.key .enter),
+    assertEq "decode Alt+Up" (decodeBytes [27, 91, 49, 59, 51, 65]) (.key .altUp),
+    assertEq "decode read timeout" (decodeBytes [256]) .idle,
+    assertEq "decode end of input" (decodeBytes [257]) .closed,
+    assertEq "Ansi leaves unstyled text untouched" (Ansi.encodeSpan { text := "hi" }) "hi",
+    assertEq "Ansi wraps styled text in SGR codes" (Ansi.encodeSpan styled)
+      (Ansi.csi "1m" ++ Ansi.csi "36m" ++ "hi" ++ Ansi.reset),
+    assertEq "Ansi encoding preserves the visible text"
+      ((stripAnsi snapshot).splitOn "\n" |>.map String.length) (List.replicate 24 80),
+    assertTrue "Ansi.plain snapshot shows HELIX" ((snapshot.splitOn "Keymap: HELIX").length > 1),
+    assertTrue "Ansi.interactive omits clearToEndOfLine on full frame"
+      (((Ansi.interactive frame).splitOn Ansi.clearToEndOfLine).length == 1)]
+
+end Tests.InfrastructureSpec
