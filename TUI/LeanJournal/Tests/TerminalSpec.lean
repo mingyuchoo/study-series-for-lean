@@ -125,11 +125,11 @@ def suite : List (IO Bool) :=
       (((Ansi.interactive frame).splitOn Ansi.clearToEndOfLine).length == 1),
     assertEq "Ansi.refresh sends nothing when the screen is already right"
       (Ansi.refresh (Ansi.encodeLines frame) (Ansi.encodeLines frame)) "",
-    assertEq "Ansi.refresh draws every row on a cleared screen"
-      (Ansi.refresh #[] #["a", "b"]) (Ansi.moveTo 1 1 ++ "a" ++ Ansi.moveTo 2 1 ++ "b" ++ Ansi.moveTo 1 1),
+    assertEq "Ansi.refresh draws every row on a cleared screen" (Ansi.refresh #[] #["a", "b"])
+      (Ansi.moveTo 1 1 ++ "a" ++ Ansi.moveTo 2 1 ++ "b" ++ Ansi.moveTo 1 1),
     assertEq "Ansi.refresh sends only the rows that changed"
       (Ansi.refresh #["a", "b", "c"] #["a", "x", "c"]) (Ansi.moveTo 2 1 ++ "x" ++ Ansi.moveTo 1 1),
-    assertEq "Ansi.refresh erases rows the frame no longer has"
-      (Ansi.refresh #["a", "b"] #["a"]) (Ansi.moveTo 2 1 ++ Ansi.clearToEndOfLine ++ Ansi.moveTo 1 1)]
+    assertEq "Ansi.refresh erases rows the frame no longer has" (Ansi.refresh #["a", "b"] #["a"])
+      (Ansi.moveTo 2 1 ++ Ansi.clearToEndOfLine ++ Ansi.moveTo 1 1)]
 
 end Tests.TerminalSpec

@@ -45,7 +45,7 @@ git clone https://github.com/mingyuchoo/study-series-for-lean.git
 cd study-series-for-lean/TUI/LeanJournal
 
 lake build
-lake exe leanjournal          # 그래프 = ~/.lean-journal, Helix 키바인딩
+lake exe leanjournal          # 그래프 = 기본 위치(아래 참고), Helix 키바인딩
 ```
 
 시작하면 오늘 날짜의 저널이 열립니다. `o`(Emacs: `C-o`)로 첫 블록을 쓰고, `:w`(`C-x C-s`)로 저장하고, `?`(`C-h`)로 키 도움말을 봅니다.
@@ -71,7 +71,18 @@ LEANJOURNAL_GRAPH=~/notes lake exe leanjournal     # 환경 변수로 지정
 lake exe leanjournal --snapshot ~/notes            # 비대화형 정적 스냅샷
 ```
 
-- 그래프 디렉터리는 `--graph`(또는 위치 인자), 환경 변수 `LEANJOURNAL_GRAPH`, `~/.lean-journal` 순으로 정합니다. 홈 디렉터리를 알 수 없을 때만 현재 디렉터리를 씁니다.
+- 그래프 디렉터리는 `--graph`(또는 위치 인자), 환경 변수 `LEANJOURNAL_GRAPH`, 기본 위치 순으로 정합니다.
+- 기본 위치는 OneDrive 동기화 폴더가 있으면 `<OneDrive>/Documents/.lean-journal`, 없으면 `~/.lean-journal`입니다. 홈 디렉터리를 알 수 없을 때만 현재 디렉터리를 씁니다.
+  - OneDrive 폴더는 Windows의 `%OneDrive%`(`%OneDriveConsumer%`, `%OneDriveCommercial%`), macOS의 `~/Library/CloudStorage/OneDrive-*`(개인 계정 우선), `~/OneDrive` 순으로 찾습니다.
+  - `~/.lean-journal`에 이미 저널이나 페이지가 있고 OneDrive 쪽에는 아직 없으면 `~/.lean-journal`을 계속 씁니다. 데이터를 자동으로 옮기지 않으며, 종료할 때 옮기는 방법을 표준 오류로 안내합니다. `cp -R ~/.lean-journal <OneDrive>/Documents/.lean-journal`처럼 복사해 두면 그다음부터 OneDrive 쪽을 씁니다.
+  - 양쪽에 다 있으면 OneDrive 쪽을 쓰고 `~/.lean-journal`은 건드리지 않습니다.
+  - 여러 기기에서 같은 파일을 동시에 고치면 OneDrive가 충돌 사본을 만들 수 있습니다.
+- OneDrive 쪽 그래프를 기본 위치로 쓸 때는 `~/.lean-journal`이 로컬 백업이 됩니다(단방향: OneDrive → 로컬).
+  - 저장할 때마다 같은 파일을 `~/.lean-journal`에도 씁니다. 백업 쓰기가 실패해도 저장은 성공으로 처리하고, 종료할 때 실패한 파일을 표준 오류로 알립니다.
+  - 대화형으로 시작할 때 OneDrive 쪽에서 새로 생기거나 바뀐 파일(다른 기기에서 고친 것 포함)을 백업에 반영합니다. 백업에서 파일을 지우지는 않으며, 백업을 읽어 OneDrive 쪽을 바꾸는 일도 없습니다.
+  - OneDrive 쪽 그래프가 사라지면 다음 실행부터 `~/.lean-journal`을 그래프로 씁니다.
+  - `--graph`나 `LEANJOURNAL_GRAPH`로 지정한 그래프에는 백업을 만들지 않습니다.
+  - 오프라인에서도 쓰려면 OneDrive에서 `Documents/.lean-journal` 폴더를 "이 기기에 항상 유지"로 설정해 두세요. 클라우드 전용으로 바뀐 파일은 오프라인에서 읽을 수 없습니다.
 - `journals/`와 `pages/`는 처음 저장할 때 만들어집니다.
 - 표준 입출력이 터미널이 아니면(파이프 등) `--snapshot`처럼 화면 한 장만 출력하고 끝납니다.
 

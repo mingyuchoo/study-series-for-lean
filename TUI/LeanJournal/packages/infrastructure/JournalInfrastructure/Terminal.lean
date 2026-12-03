@@ -48,8 +48,8 @@ private structure Screen where
   held : Option Session := none
 
 /-- Draw the session: only the rows that differ from what the terminal shows are sent. -/
-private def draw (view : Session → Frame) (screen : IO.Ref Screen) (session : Session) :
-    IO Unit := do
+private def draw (view : Session → Frame) (screen : IO.Ref Screen) (session : Session) : IO Unit :=
+  do
   let frame := view session
   let lines := Ansi.encodeLines frame
   let output := Ansi.refresh (← screen.get).shown lines
@@ -65,22 +65,22 @@ with) — the keys are worked off first and the screen is drawn once, in its fin
 def console (view : Session → Frame) : IO (Console IO) := do
   let screen ← IO.mkRef ({} : Screen)
   return {
-    nextSignal := do
-      let signal ← readSignal
-      -- A held frame is always followed by the key that held it, which draws the session
-      -- anew; should the input fall silent instead, the held frame is drawn after all.
-      if signal == .idle then
-        if let some session := (← screen.get).held then
+      nextSignal := do
+        let signal ← readSignal
+        -- A held frame is always followed by the key that held it, which draws the session
+        -- anew; should the input fall silent instead, the held frame is drawn after all.
+        if signal == .idle then
+          if let some session := (← screen.get).held then
+            draw view screen session
+        return signal
+      viewport := Tty.getViewport
+      present := fun session => do
+        if ← Tty.inputPending then
+          screen.modify fun state => { state with held := some session }
+        else
           draw view screen session
-      return signal
-    viewport := Tty.getViewport
-    present := fun session => do
-      if ← Tty.inputPending then
-        screen.modify fun state => { state with held := some session }
-      else
-        draw view screen session
-    clear := do
-      screen.set {}
-      Tty.writeFlush Ansi.clearScreen }
+      clear := do
+        screen.set {}
+        Tty.writeFlush Ansi.clearScreen }
 
 end JournalInfrastructure.Terminal

@@ -95,7 +95,46 @@ private def storageIoSuite : List (IO Bool) :=
         IO.Process.output { cmd := "ls", args := #["-ld", (root / "pages" / "Note.org").toString] }
       let dirMode ← IO.Process.output { cmd := "ls", args := #["-ld", (root / "pages").toString] }
       return err.isNone && fileMode.stdout.startsWith "-rw-------" &&
-          dirMode.stdout.startsWith "drwx------"]
+          dirMode.stdout.startsWith "drwx------",
+    withTempGraph "a mirrored vault saves to the graph and to the backup" fun dir => do
+      let (root, backup) := (dir / "graph", dir / "backup")
+      let errors ← IO.mkRef (#[] : Array String)
+      let vault := Storage.mirroredVault root backup fun error => errors.modify (·.push error)
+      let err ← vault.writeFile "pages/Note.org" "* hello\n"
+      return err.isNone && (← errors.get).isEmpty &&
+          (← vault.readGraph) == [("pages/Note.org", "* hello\n")] &&
+          (← Storage.readGraph backup) == [("pages/Note.org", "* hello\n")],
+    withTempGraph "a mirrored vault reads the graph alone" fun dir => do
+      let (root, backup) := (dir / "graph", dir / "backup")
+      let _ ← Storage.writeFile backup "pages/Old.org" "* old\n"
+      return (← (Storage.mirroredVault root backup fun _ => pure ()).readGraph).isEmpty,
+    withTempGraph "a failing backup is reported and does not fail the save" fun dir => do
+      let (root, backup) := (dir / "graph", dir / "backup")
+      IO.FS.writeFile backup "not a directory"
+      let errors ← IO.mkRef (#[] : Array String)
+      let vault := Storage.mirroredVault root backup fun error => errors.modify (·.push error)
+      let err ← vault.writeFile "pages/Note.org" "* hello\n"
+      return err.isNone && (← errors.get).size == 1 &&
+          (← Storage.readGraph root) == [("pages/Note.org", "* hello\n")],
+    withTempGraph "a save the graph refuses is not copied to the backup" fun dir => do
+      let (root, backup) := (dir / "graph", dir / "backup")
+      IO.FS.writeFile root "not a directory"
+      let vault := Storage.mirroredVault root backup fun _ => pure ()
+      let err ← vault.writeFile "pages/Note.org" "* hello\n"
+      return err.isSome && (← Storage.readGraph backup).isEmpty,
+    withTempGraph "mirror copies new and changed files and deletes nothing" fun dir => do
+      let (root, backup) := (dir / "graph", dir / "backup")
+      let _ ← Storage.writeFile root "pages/New.org" "* new\n"
+      let _ ← Storage.writeFile root "journals/2026_12_04.org" "* today\n"
+      let _ ← Storage.writeFile backup "journals/2026_12_04.org" "* stale\n"
+      let _ ← Storage.writeFile backup "pages/Gone.org" "* kept\n"
+      let errors ← Storage.mirror root backup
+      let files := (← Storage.readGraph backup).mergeSort fun a b => a.1 ≤ b.1
+      return errors.isEmpty &&
+          files ==
+            [("journals/2026_12_04.org", "* today\n"), ("pages/Gone.org", "* kept\n"),
+              ("pages/New.org", "* new\n")] &&
+          (← Storage.readGraph root).length == 2]
 
 def suite : List (IO Bool) :=
   [assertTrue "a journal file is a graph path" (Storage.isGraphPath "journals/2026_12_03.org"),

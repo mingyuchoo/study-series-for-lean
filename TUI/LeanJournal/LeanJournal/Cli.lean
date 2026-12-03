@@ -22,23 +22,68 @@ structure Environment where
   home : Option String := none
   /-- `%USERPROFILE%` (the home directory on Windows) -/
   userProfile : Option String := none
+  /-- The OneDrive sync folder, when this machine has one. -/
+  oneDrive : Option String := none
+  /-- Whether `oneDriveGraph` already holds journals or pages. -/
+  oneDriveHasGraph : Bool := false
+  /-- Whether `homeGraph` already holds journals or pages. -/
+  homeHasGraph : Bool := false
   deriving Repr, BEq
 
-/-- The graph directory: `--graph`, else `$LEANJOURNAL_GRAPH`, else `~/.lean-journal`
-(the current directory only when no home directory is known). Empty values count as unset. -/
+private def nonEmpty (value : Option String) : Option String :=
+  value.filter (!·.isEmpty)
+
+/-- `~/.lean-journal`, when a home directory is known. -/
+def homeGraph (env : Environment) : Option System.FilePath :=
+  (nonEmpty env.home <|> nonEmpty env.userProfile).map fun home =>
+    (home : System.FilePath) / ".lean-journal"
+
+/-- `<OneDrive>/Documents/.lean-journal`, when a OneDrive folder is known. -/
+def oneDriveGraph (env : Environment) : Option System.FilePath :=
+  (nonEmpty env.oneDrive).map fun root => (root : System.FilePath) / "Documents" / ".lean-journal"
+
+/-- The home graph is kept although OneDrive is available: it holds data and the OneDrive
+graph does not, and data is never moved on the user's behalf. -/
+private def keepsHomeGraph (env : Environment) : Bool :=
+  env.homeHasGraph && !env.oneDriveHasGraph && (homeGraph env).isSome
+
+/-- The graph directory: `--graph`, else `$LEANJOURNAL_GRAPH`, else the OneDrive graph
+(unless only `~/.lean-journal` holds data yet), else `~/.lean-journal` (the current
+directory only when no home directory is known). Empty values count as unset. -/
 def graphRoot (opts : Options) (env : Environment) : System.FilePath :=
-  let set (value : Option String) : Option String := value.filter (!·.isEmpty)
-  match set opts.graph <|> set env.graph, set env.home <|> set env.userProfile with
-  | some dir, _ => dir
-  | none, some home => (home : System.FilePath) / ".lean-journal"
-  | none, none => "."
+  match nonEmpty opts.graph <|> nonEmpty env.graph with
+  | some dir => dir
+  | none =>
+    let cloud := if keepsHomeGraph env then none else oneDriveGraph env
+    (cloud <|> homeGraph env).getD "."
+
+/-- Where saved files are copied as a local backup: `~/.lean-journal`, when the graph is
+the OneDrive one chosen by default. An explicitly named graph has no backup. -/
+def backupRoot (opts : Options) (env : Environment) : Option System.FilePath :=
+  match nonEmpty opts.graph <|> nonEmpty env.graph, oneDriveGraph env with
+  | none, some _ => if keepsHomeGraph env then none else homeGraph env
+  | _, _ => none
+
+/-- What to tell the user when the graph stays in `~/.lean-journal` although OneDrive is
+available: where the OneDrive graph would be, so that they can copy the data there. -/
+def migrationHint (opts : Options) (env : Environment) : Option String :=
+  match nonEmpty opts.graph <|> nonEmpty env.graph, homeGraph env, oneDriveGraph env with
+  | none, some home, some cloud =>
+    if keepsHomeGraph env then
+      some
+        (s!"[LeanJournal] OneDrive detected, but the graph stays in {home} because it holds your data.\n" ++
+          s!"To keep it in OneDrive, copy that directory to {cloud}; it is used from then on.")
+    else none
+  | _, _, _ => none
 
 def usageText : String :=
   String.intercalate "\n"
     ["LeanJournal — Logseq-style Org outliner and journal (pure Lean 4 + POSIX termios TUI)", "",
       "Usage: leanjournal [OPTIONS] [GRAPH_DIR]", "", "Options:",
       "  --graph <dir>           Graph directory holding journals/*.org and pages/*.org",
-      "                          (default: $LEANJOURNAL_GRAPH, else ~/.lean-journal)",
+      "                          (default: $LEANJOURNAL_GRAPH, else",
+      "                          <OneDrive>/Documents/.lean-journal when OneDrive is set up,",
+      "                          else ~/.lean-journal)",
       "  --keymap <helix|emacs>  Select initial keybinding profile (default: helix)",
       "  --helix                 Start with Helix Editor keybindings",
       "  --emacs                 Start with Emacs keybindings",

@@ -166,4 +166,29 @@ def vault (root : System.FilePath) : Vault IO where
   readGraph := readGraph root
   writeFile := writeFile root
 
+/-- Bring the backup copy `backup` up to date with the graph `root`: every file of `root`
+whose text differs is written to `backup`. One-way and additive: `root` is never written
+and nothing is deleted from `backup`. Returns one message per file that could not be
+copied. -/
+def mirror (root backup : System.FilePath) : IO (List String) := do
+  let kept ← readGraph backup
+  let mut errors : Array String := #[]
+  for (relative, text) in ← readGraph root do
+    if kept.lookup relative != some text then
+      if let some error← writeFile backup relative text then
+        errors := errors.push s!"{relative}: {error}"
+  return errors.toList
+
+/-- The `Vault` port on `root` that also keeps a copy in `backup`: the graph is read from
+`root` alone, and a file saved to `root` is then saved to `backup` as well. A failure of
+the copy does not fail the save; it is handed to `report`. -/
+def mirroredVault (root backup : System.FilePath) (report : String → IO Unit) : Vault IO where
+  readGraph := readGraph root
+  writeFile relative text := do
+    let outcome ← writeFile root relative text
+    if outcome.isNone then
+      if let some error← writeFile backup relative text then
+        report s!"{relative}: {error}"
+    return outcome
+
 end JournalInfrastructure.Storage

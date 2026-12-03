@@ -99,9 +99,7 @@ private def localViewAgrees (p : Page) : Bool :=
   let shown := p.visible
   (List.range p.size).all fun idx =>
     match shown.idxOf? idx with
-    | none =>
-      !p.isShown idx &&
-        (p.foldedInto? idx) == (shown.filter (· < idx)).back?
+    | none => !p.isShown idx && (p.foldedInto? idx) == (shown.filter (· < idx)).back?
     | some pos =>
       p.isShown idx &&
         [0, 1, 2, 5, 40].all fun limit =>

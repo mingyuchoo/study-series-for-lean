@@ -395,28 +395,28 @@ private def nearby (page : Page) (selected slots : Nat) : Array Nat :=
   -- The usual case reads only the blocks around the selection, wherever it is on the page.
   if page.isShown selected then page.shownBefore selected slots ++ page.shownFrom selected slots
   else
-  Id.run do
-    let mut visible : Array Nat := #[]
-    let mut hideBelow : Option Nat := none
-    let mut selectedPos : Option Nat := none
-    let mut afterCount := 0
-    for h : idx in [0:blocks.size] do
-      let block := blocks[idx]
-      let hidden :=
-        match hideBelow with
-        | some level => block.level > level
-        | none => false
-      if !hidden then
-        if idx == selected then
-          selectedPos := some visible.size
-        else if selectedPos.isSome then
-          afterCount := afterCount + 1
-        visible := visible.push idx
-        hideBelow := if block.collapsed then some block.level else none
-        if afterCount ≥ slots then
-          break
-    let pos := selectedPos.getD 0
-    return visible.extract (pos - slots) visible.size
+    Id.run do
+      let mut visible : Array Nat := #[]
+      let mut hideBelow : Option Nat := none
+      let mut selectedPos : Option Nat := none
+      let mut afterCount := 0
+      for h : idx in [0:blocks.size] do
+        let block := blocks[idx]
+        let hidden :=
+          match hideBelow with
+          | some level => block.level > level
+          | none => false
+        if !hidden then
+          if idx == selected then
+            selectedPos := some visible.size
+          else if selectedPos.isSome then
+            afterCount := afterCount + 1
+          visible := visible.push idx
+          hideBelow := if block.collapsed then some block.level else none
+          if afterCount ≥ slots then
+            break
+      let pos := selectedPos.getD 0
+      return visible.extract (pos - slots) visible.size
 
 /-- Up to `limit` leading visible block indices of `page`, stopping early. -/
 private def visibleTake (page : Page) (limit : Nat) : Array Nat :=

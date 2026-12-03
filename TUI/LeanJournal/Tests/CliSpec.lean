@@ -19,6 +19,9 @@ private def rejected (args : List String) : Bool :=
 
 def suite : List (IO Bool) :=
   let env : Cli.Environment := { graph := some "/env", home := some "/home/me" }
+  let synced : Cli.Environment := { home := some "/home/me", oneDrive := some "/cloud" }
+  let cloudGraph := (("/cloud" : System.FilePath)) / "Documents" / ".lean-journal"
+  let homeGraph := (("/home/me" : System.FilePath)) / ".lean-journal"
   [assertEq "no arguments mean the Helix keymap" (parsed []).keymap .helix,
     assertEq "--emacs selects the Emacs keymap" (parsed ["--emacs"]).keymap .emacs,
     assertEq "--keymap=emacs selects the Emacs keymap" (parsed ["--keymap=emacs"]).keymap .emacs,
@@ -38,6 +41,47 @@ def suite : List (IO Bool) :=
     assertEq "an empty --graph counts as unset" (Cli.graphRoot { graph := some "" } env).toString
       "/env",
     assertEq "without a home directory the graph is the current directory"
-      (Cli.graphRoot {} {}).toString "."]
+      (Cli.graphRoot {} {}).toString ".",
+    assertEq "with OneDrive a new graph goes to its Documents folder" (Cli.graphRoot {} synced)
+      cloudGraph,
+    assertEq "an existing home graph is kept while OneDrive has none"
+      (Cli.graphRoot {} { synced with homeHasGraph := true }) homeGraph,
+    assertEq "an existing OneDrive graph wins over the home graph"
+      (Cli.graphRoot {}
+        { synced with
+          homeHasGraph := true, oneDriveHasGraph := true })
+      cloudGraph,
+    assertEq "an empty OneDrive folder counts as unset"
+      (Cli.graphRoot {} { synced with oneDrive := some "" }) homeGraph,
+    assertEq "$LEANJOURNAL_GRAPH wins over OneDrive"
+      (Cli.graphRoot {} { synced with graph := some "/env" }).toString "/env",
+    assertEq "OneDrive without a home directory is still used"
+      (Cli.graphRoot {} { oneDrive := some "/cloud", homeHasGraph := true }) cloudGraph,
+    assertTrue "keeping the home graph comes with a hint naming the OneDrive graph"
+      (((Cli.migrationHint {} { synced with homeHasGraph := true }).getD "").contains
+        cloudGraph.toString),
+    assertEq "no hint once the OneDrive graph exists"
+      (Cli.migrationHint {}
+        { synced with
+          homeHasGraph := true, oneDriveHasGraph := true })
+      none,
+    assertEq "no hint for a new graph" (Cli.migrationHint {} synced) none,
+    assertEq "no hint without OneDrive"
+      (Cli.migrationHint {} { home := some "/home/me", homeHasGraph := true }) none,
+    assertEq "no hint when the graph is named explicitly"
+      (Cli.migrationHint { graph := some "/cli" } { synced with homeHasGraph := true }) none,
+    assertEq "the OneDrive graph is backed up to the home graph"
+      (Cli.backupRoot {}
+        { synced with
+          homeHasGraph := true, oneDriveHasGraph := true })
+      (some homeGraph),
+    assertEq "a new OneDrive graph is backed up too" (Cli.backupRoot {} synced) (some homeGraph),
+    assertEq "the home graph in use has no backup"
+      (Cli.backupRoot {} { synced with homeHasGraph := true }) none,
+    assertEq "no backup without OneDrive" (Cli.backupRoot {} { home := some "/home/me" }) none,
+    assertEq "no backup without a home directory" (Cli.backupRoot {} { oneDrive := some "/cloud" })
+      none,
+    assertEq "an explicitly named graph has no backup"
+      (Cli.backupRoot { graph := some "/cli" } synced) none]
 
 end Tests.CliSpec
