@@ -4,28 +4,41 @@ import JournalApplication.Transitions.Helix
 
 namespace JournalApplication
 
+/-- Route a key press: a result list takes the keys while it is shown and nothing is
+being typed; otherwise the active keymap's state machine does. -/
+private def onKey (session : Session) (key : Key) : AppState :=
+  match session.lens with
+  | .results list =>
+    if session.dialogue.isBrowsing && !session.dialogue.isChordPending then
+      session.resultsCommon list key
+    else
+      match session.dialogue with
+      | .helix mode => Helix.step session mode key
+      | .emacs mode => Emacs.step session mode key
+  | .outline =>
+    match session.dialogue with
+    | .helix mode => Helix.step session mode key
+    | .emacs mode => Emacs.step session mode key
+
 /-- The pure transition function of the application state machine:
-`step : AppState → Event → AppState`. No IO happens here. -/
+`step : AppState → Event → AppState`. No IO happens here: files are written by putting
+`Effect`s into the session's outbox, and their outcomes come back as events. -/
 def step (state : AppState) (event : Event) : AppState :=
   match state, event with
   | .halted, _ => .halted
   | .running _, .inputClosed => .halted
   | .running session, .resized viewport => (AppState.running { session with viewport }).normalize
-  | .running session, .key key =>
-    let next :=
-      match session.dialogue with
-      | .helix mode => Helix.step session mode key
-      | .emacs mode => Emacs.step session mode key
-    next.normalize
+  | .running session, .written id page error => (session.onWritten id page error).normalize
+  | .running session, .scanned files => (AppState.running (session.onScanned files)).normalize
+  | .running session, .key key => (onKey session key).normalize
 
 /-- Every transition keeps the selection cursor in bounds. -/
 theorem step_valid (state : AppState) (event : Event) : (step state event).Valid := by
   unfold step
-  split
-  · trivial
-  · trivial
-  · exact AppState.normalize_valid _
-  · exact AppState.normalize_valid _
+  split <;>
+    first
+    | trivial
+    | exact AppState.normalize_valid _
 
 /-- `halted` is absorbing: no event restarts the application. -/
 theorem step_halted (event : Event) : step .halted event = .halted :=

@@ -1,5 +1,6 @@
 import JournalApplication.Ports
 import JournalInfrastructure.KeyDecoder
+import JournalInfrastructure.Storage
 import JournalInfrastructure.Tty
 
 /-! Terminal adapter: the `IO` implementation of the application's `Ports`. -/
@@ -19,6 +20,16 @@ private def readCsiSeq (acc : List UInt32) (fuel : Nat) : IO (List UInt32) := do
     if isCsiFinal b then
       return (b :: acc).reverse
     readCsiSeq (b :: acc) fuel'
+
+/-- Read the `count` bytes that continue a UTF-8 sequence (fewer if input stalls). -/
+private def readContinuation (count : Nat) : IO (List UInt32) := do
+  let mut bytes : Array UInt32 := #[]
+  for _ in [0:count] do
+    let b ← Tty.readByteRaw
+    if b == timeoutByte || b == eofByte then
+      break
+    bytes := bytes.push b
+  return bytes.toList
 
 /-- Read the next input signal (checking for a window resize first). -/
 def readSignal : IO Signal := do
@@ -44,14 +55,21 @@ def readSignal : IO Signal := do
         return .key (.alt 'O')
       return .key (decodeSs3Byte b3)
     return .key (decodeAltByte b2)
+  if utf8Length b ≥ 2 then
+    let rest ← readContinuation (utf8Length b - 1)
+    return .key (((decodeUtf8 (b :: rest)).map Key.char).getD .unknown)
   return decodeSingleByte b
 
 /-- Wire the application's ports to the real terminal. `view` is the presenter that turns
-a session into a frame; this adapter only encodes and writes it. -/
-def ports (view : Session → Frame) : Ports IO where
+a session into a frame; this adapter only encodes and writes it. `root` is the graph
+directory. -/
+def ports (view : Session → Frame) (root : System.FilePath) : Ports IO where
   nextSignal := readSignal
   viewport := Tty.getViewport
   present session := Tty.writeFlush (Ansi.interactive (view session))
   clear := Tty.writeFlush Ansi.clearScreen
+  today := Storage.today
+  readGraph := Storage.readGraph root
+  writeFile := Storage.writeFile root
 
 end JournalInfrastructure.Terminal

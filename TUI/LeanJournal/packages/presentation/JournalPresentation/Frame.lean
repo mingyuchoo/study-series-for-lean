@@ -1,3 +1,5 @@
+import JournalPresentation.Layout
+
 namespace JournalPresentation
 
 /-- Basic terminal colors, named independently of any escape-code scheme. -/
@@ -35,11 +37,21 @@ abbrev Line :=
 
 /-- Number of character cells the line occupies. -/
 def Line.width (line : Line) : Nat :=
-  line.foldl (fun acc span => acc + span.text.length) 0
+  line.foldl (fun acc span => acc + displayWidth span.text) 0
 
 /-- The line's text with all styling dropped. -/
 def Line.text (line : Line) : String :=
   String.join (line.map Span.text)
+
+/-- Fit styled spans into exactly `width` cells: clip what does not fit (marking the cut
+with `…`) and fill the remainder with spaces drawn in `pad` style. -/
+def fitSpans (spans : List Span) (width : Nat) (pad : Style := {}) : List Span :=
+  match spans with
+  | [] => if width == 0 then [] else [{ text := repeatStr " " width, style := pad }]
+  | span :: rest =>
+    let used := displayWidth span.text
+    if used ≤ width then span :: fitSpans rest (width - used) pad
+    else if width == 0 then [] else [{ span with text := fitWidth span.text width }]
 
 /-- A device-independent picture of the whole screen: what to draw, not how to draw it. -/
 structure Frame where

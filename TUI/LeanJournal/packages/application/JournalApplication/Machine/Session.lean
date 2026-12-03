@@ -1,22 +1,49 @@
 import JournalApplication.Contexts.Composition
 import JournalApplication.Contexts.Curation
+import JournalApplication.Contexts.Inquiry
 import JournalApplication.Data.Viewport
 import JournalApplication.Machine.Dialogue
+import JournalApplication.Machine.Key
 
 namespace JournalApplication
 
 open JournalDomain
 
+/-- What the main area shows: the current page's outline, or a result list over it. -/
+inductive Lens where
+  | outline
+  | results (list : Results)
+  deriving Repr, BEq
+
+def Lens.normalize : Lens → Lens
+  | .outline => .outline
+  | .results list => .results list.normalize
+
 /-- Everything a running application knows. Purely data: behaviour lives in the
-contexts (`Curation`, `Composition`) and in the transition functions. -/
+contexts (`Curation`, `Composition`, `Inquiry`) and in the transition functions. -/
 structure Session where
-  board : Board
+  /-- The day the application was started on. -/
+  today : Date
+  /-- Display name of the graph directory. -/
+  graph : String := ""
+  /-- Every page of the graph, including unsaved in-memory changes. -/
+  library : Library := {}
+  /-- The page on the board. -/
+  current : PageId
+  board : Board := {}
   history : History Board := {}
-  register : Option TaskItem := none
+  register : Option (Array Block) := none
   killRing : KillRing := {}
+  /-- Pages visited before the current one, most recent first. -/
+  trail : List PageId := []
+  lens : Lens := .outline
   dialogue : Dialogue
   status : String := "Ready"
   viewport : Viewport := {}
+  /-- Effects waiting to be performed by the imperative shell. -/
+  outbox : List Effect := []
+  /-- Quit as soon as the pending writes have succeeded. -/
+  closing : Bool := false
   deriving Repr, BEq
 
 /-- Top-level state machine: the application is either running a session or has halted. -/
@@ -29,8 +56,8 @@ instance : Coe Session AppState :=
   ⟨.running⟩
 
 /-- The `Curation` context with the session's concrete role players. -/
-abbrev TaskCuration :=
-  Curation Board (History Board) (Option TaskItem)
+abbrev BlockCuration :=
+  Curation Board (History Board) (Option (Array Block))
 
 /-- The `Composition` context with the session's concrete role players. -/
 abbrev TextComposition :=
@@ -38,9 +65,16 @@ abbrev TextComposition :=
 
 namespace Session
 
-/-- Longest title or command line the prompt accepts. -/
-def maxInputLen : Nat :=
-  60
+/-- Longest heading a block edit accepts. -/
+def blockLimit : Nat :=
+  4000
+
+/-- Longest command line the prompt accepts. -/
+def commandLimit : Nat :=
+  200
+
+def inputLimit (prompt : Prompt) : Nat :=
+  if prompt.isInline then blockLimit else commandLimit
 
 def keymap (s : Session) : Keymap :=
   s.dialogue.keymap
@@ -50,37 +84,41 @@ construction, see `LineBuffer`.) -/
 def Valid (s : Session) : Prop :=
   s.board.Valid
 
-/-- Re-establish `Session.Valid` after a transition. -/
+/-- Copy the board's page into the library, so that queries and saving see it. -/
+def sync (s : Session) : Session :=
+  { s with library := s.library.setPage s.current s.board.page }
+
+/-- Re-establish `Session.Valid` after a transition and bring the library up to date. -/
 def normalize (s : Session) : Session :=
-  { s with board := s.board.normalize }
+  { s with
+    board := s.board.normalize
+    library := s.library.setPage s.current s.board.page
+    lens := s.lens.normalize }
 
 theorem normalize_valid (s : Session) : s.normalize.Valid :=
   Board.normalize_valid s.board
 
-/-- Default starter tasks tailored to the active keymap. -/
-def initial (viewport : Viewport := {}) (keymap : Keymap := .helix) : Session :=
-  let starter : List (String × TaskStatus) :=
+/-- Open today's journal from the files of the graph. -/
+def initial (viewport : Viewport := {}) (keymap : Keymap := .helix) (today : Date := default)
+    (files : List (String × String) := []) (graph : String := "") : Session :=
+  let library := Library.ofFiles files
+  let doc := library.get (.journal today)
+  let hint :=
     match keymap with
-    | .helix =>
-      [("Explore Pure Lean + C FFI (termios) TUI", .done),
-        ("Move with j/k, gg/ge, C-d/C-u; toggle with Enter or x", .todo),
-        ("Add with o/O, edit with a/i/c, del/yank/paste with d/y/p", .todo),
-        ("Switch keymap via Tab, Space+k, or :keymap emacs (? for help)", .todo)]
-    | .emacs =>
-      [("Explore Pure Lean + C FFI (termios) TUI", .done),
-        ("Move with C-n/C-p, M-</M->, C-v/M-v; toggle with C-c C-t", .todo),
-        ("Add with C-o, edit with C-c C-e, kill/yank with C-k/C-y", .todo),
-        ("Switch keymap via Tab, C-c m, or M-x helix-mode (C-h help)", .todo)]
-  let welcome :=
-    match keymap with
-    | .helix => "Helix keymap active (Tab or :keymap emacs to switch, ? for help)"
-    | .emacs => "Emacs keymap active (Tab or M-x helix-mode to switch, C-h for help)"
-  ({    board := { tasks := TaskList.ofTitles starter }
+    | .helix => "o: new block  :w save  ? help"
+    | .emacs => "C-o: new block  C-x C-s save  C-h help"
+  ({    today := today
+        graph := graph
+        library := library
+        current := doc.id
+        board := { page := doc.page }
         dialogue := .browsing keymap
-        status := welcome
+        status := s!"Journal {today.iso} {today.weekdayName} — {hint}"
         viewport := viewport } : Session).normalize
 
-theorem initial_valid (viewport : Viewport) (keymap : Keymap) : (initial viewport keymap).Valid :=
+theorem initial_valid (viewport : Viewport) (keymap : Keymap) (today : Date)
+    (files : List (String × String)) (graph : String) :
+    (initial viewport keymap today files graph).Valid :=
   normalize_valid _
 
 /-! ### Small state updates -/
@@ -97,19 +135,24 @@ def enter (s : Session) (dialogue : Dialogue) : Session :=
 def browse (s : Session) : Session :=
   s.enter (.browsing s.keymap)
 
-/-- Move the selection cursor; out-of-range results are clamped by `normalize`. -/
-def moveSelection (s : Session) (f : Nat → Nat) : Session :=
-  { s with board := { s.board with selected := f s.board.selected } }
+/-- Show the outline again (closes a result list). -/
+def closeLens (s : Session) : Session :=
+  { s with lens := .outline }
+
+/-- Ask the shell to perform `effect`. -/
+def request (s : Session) (effect : Effect) : Session :=
+  { s with outbox := s.outbox ++ [effect] }
+
+/-- Change the selection cursor; `normalize` keeps the result on a visible block. -/
+def moveSelection (s : Session) (f : Board → Board) : Session :=
+  { s with board := f s.board }
 
 def selectAt (s : Session) (idx : Nat) : Session :=
-  s.moveSelection fun _ => idx
+  s.moveSelection fun board => { board with selected := idx }
 
-def lastIndex (s : Session) : Nat :=
-  s.board.tasks.lastIndex
-
-/-- Task rows visible while browsing. -/
+/-- Rows available to the outline while browsing. -/
 def browseSlots (s : Session) : Nat :=
-  s.viewport.taskSlots false
+  s.viewport.bodySlots false
 
 def pageStep (s : Session) : Nat :=
   max 1 s.browseSlots
@@ -117,24 +160,23 @@ def pageStep (s : Session) : Nat :=
 def halfPageStep (s : Session) : Nat :=
   max 1 (s.browseSlots / 2)
 
-/-- Index of the first visible task. -/
-def windowTop (s : Session) : Nat :=
-  s.board.windowStart s.browseSlots
+/-- The current page as the library holds it, including unsaved changes. -/
+def document (s : Session) : Document :=
+  s.sync.library.get s.current
 
-/-- Index of the last visible row. -/
-def windowBottom (s : Session) : Nat :=
-  let slots := s.browseSlots
-  if slots == 0 then s.windowTop else s.windowTop + slots - 1
+/-- Pages with unsaved changes. -/
+def dirtyDocs (s : Session) : Array Document :=
+  s.sync.library.dirtyDocs
 
 /-! ### Binding session data to DCI contexts -/
 
 /-- Run a `Curation` interaction with the board, history and register playing its roles,
 then report the outcome on the status line. -/
-def curate (s : Session) (interaction : TaskCuration → TaskCuration × Report) : Session :=
+def curate (s : Session) (interaction : BlockCuration → BlockCuration × Report) : Session :=
   let (after, report) :=
-    interaction { worklist := s.board, timeline := s.history, register := s.register }
+    interaction { outline := s.board, timeline := s.history, register := s.register }
   { s with
-    board := after.worklist
+    board := after.outline
     history := after.timeline
     register := after.register
     status := report.describe }

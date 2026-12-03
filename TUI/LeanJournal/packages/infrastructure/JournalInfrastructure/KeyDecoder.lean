@@ -24,6 +24,7 @@ def decodeCsiByte (b : UInt32) : Key :=
   | 68 => .left -- 'D'
   | 70 => .endKey -- 'F'
   | 72 => .home -- 'H'
+  | 90 => .backTab -- 'Z' (Shift+Tab)
   | _ => .unknown
 
 /-- Decode a tilde-terminated ANSI CSI sequence (`ESC [ <digit> ~`). -/
@@ -80,6 +81,27 @@ def decodeSingleByte (b : UInt32) : Signal :=
                 else
                   if n >= 1 && n <= 26 then .key (.ctrl (Char.ofNat (n + 96)))
                   else if n >= 32 && n <= 126 then .key (.char (Char.ofNat n)) else .key .unknown
+
+/-- Number of bytes in the UTF-8 sequence that `lead` starts (`0` if it starts none). -/
+def utf8Length (lead : UInt32) : Nat :=
+  let n := lead.toNat
+  if n < 0x80 then 1
+  else
+    if n >= 0xC2 && n <= 0xDF then 2
+    else if n >= 0xE0 && n <= 0xEF then 3 else if n >= 0xF0 && n <= 0xF4 then 4 else 0
+
+/-- Decode one complete UTF-8 sequence (as typed for Hangul and other non-ASCII text). -/
+def decodeUtf8 (bytes : List UInt32) : Option Char :=
+  let continuation (b : UInt32) : Bool := b.toNat >= 0x80 && b.toNat <= 0xBF
+  match bytes with
+  | [] => none
+  | lead :: rest =>
+    if utf8Length lead != bytes.length || utf8Length lead < 2 || !rest.all continuation then none
+    else
+      let leadBits :=
+        lead.toNat % (if rest.length == 1 then 0x20 else if rest.length == 2 then 0x10 else 0x08)
+      let code := rest.foldl (fun acc b => acc * 64 + b.toNat % 64) leadBits
+      if Nat.isValidChar code then some (Char.ofNat code) else none
 
 /-- Whether `b` terminates a CSI sequence. -/
 def isCsiFinal (b : UInt32) : Bool :=

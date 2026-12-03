@@ -1,7 +1,149 @@
 # LeanJournal
 
-Lean 4로 구현한 **순수 함수형 코어 + 최소 POSIX C FFI (`termios`)** 기반, Clean Architecture 워크스페이스 구조의 TUI(Terminal User Interface) 프로젝트입니다.
-**Helix Editor**와 **Emacs** 두 가지 키바인딩 프로파일을 지원하며, 실행 시 CLI 옵션 또는 실행 중 `Tab` / 커맨드(`:keymap`, `M-x`)로 실시간 전환할 수 있습니다.
+Lean 4로 구현한 **Logseq 방식의 아웃라이너 · 일일 저널 TUI**입니다.
+저널과 페이지는 **Org 형식**으로 쓰고, **Logseq와 같은 디렉터리 구조의 `*.org` 파일**로 저장합니다. 같은 폴더를 Logseq나 Emacs Org-mode로 열 수 있습니다.
+
+**순수 함수형 코어 + 최소 POSIX C FFI (`termios`, `localtime`)** 기반의 Clean Architecture 워크스페이스이며, **Helix Editor**와 **Emacs** 두 가지 키바인딩 프로파일을 지원합니다.
+
+## 기능
+
+- **아웃라이너**: 블록(= Org 헤딩)을 제자리에서 편집하고, 들여쓰기/내어쓰기, 서브트리 이동·삭제·복사·붙여넣기, 접기, 실행 취소/다시 실행을 합니다.
+- **일일 저널**: 시작하면 오늘 날짜의 저널이 열리고, 이전/다음 날로 이동합니다.
+- **페이지와 링크**: `[[페이지]]`, `[[페이지][라벨]]`, `#태그`를 따라가고, 없는 페이지는 새로 만듭니다. 현재 페이지를 가리키는 **백링크**를 봅니다.
+- **할 일**: `TODO → DOING → DONE` 순환, `SCHEDULED:` / `DEADLINE:` 지정, 그래프 전체의 열린 할 일을 날짜순으로 모은 **아젠다**.
+- **검색**: 그래프 전체의 블록과 페이지 이름을 찾습니다.
+- **명시적 저장**: `:w` / `C-x C-s`를 누를 때만 파일을 씁니다. 저장하지 않은 변경이 있으면 종료를 거절합니다.
+- **한글 입력·표시**: UTF-8 입력을 디코딩하고, 전각 문자의 폭(2칸)을 계산해 화면을 맞춥니다.
+
+## 파일 형식 (Logseq 호환)
+
+```text
+<그래프 디렉터리>/
+├── journals/2026_12_03.org      일일 저널 (yyyy_MM_dd)
+└── pages/페이지 이름.org         이름 있는 페이지 (`/`는 `___`로 저장)
+```
+
+```org
+* TODO 우유 사기 [[장보기]]
+SCHEDULED: <2026-12-05 Sat>
+* Lean 공부 #lean
+:PROPERTIES:
+:collapsed: true
+:END:
+** DONE 증명 하나 완성
+```
+
+- 블록은 `*` 헤딩이고, 별의 개수가 깊이입니다.
+- 워크플로 키워드는 `TODO`, `DOING`, `NOW`, `LATER`, `WAITING`, `DONE`, `CANCELED`를 읽습니다.
+- 접힌 상태는 Logseq처럼 `:collapsed: true` 속성으로 저장합니다.
+- 저널 페이지의 이름은 Logseq 기본값인 `Dec 3rd, 2026` 형식입니다. `[[Dec 3rd, 2026]]`와 `[[2026-12-03]]` 모두 그날의 저널을 가리킵니다.
+- 헤딩이 아닌 줄(본문, 서랍, 소스 블록, `#+TITLE:` 등)은 해석하지 않고 **원문 그대로 보존**하므로, 이 앱이 모르는 문법도 읽고 다시 써도 바뀌지 않습니다.
+- Logseq에서 새 파일도 Org로 만들게 하려면 Logseq의 `config.edn`에서 `:preferred-format "Org"`로 설정합니다.
+
+### 제한 사항
+
+- 편집할 수 있는 것은 블록의 헤딩 한 줄입니다. 헤딩 아래 본문 줄은 화면에 보이고 보존되지만 이 앱에서 고칠 수는 없습니다(`SCHEDULED:` / `DEADLINE:` 줄과 접기 속성은 명령으로 바꿉니다).
+- 그래프는 시작할 때 한 번 읽습니다. 다른 프로그램이 바꾼 파일은 `:reload`로 다시 읽습니다.
+- `journals/`에 있어도 파일 이름이 `yyyy_MM_dd.org`가 아니면 읽지 않습니다. `.md` 파일도 읽지 않습니다.
+- Org 헤딩 끝의 `:tag:` 표기, 쿼리, 그래프 뷰, 동기화는 지원하지 않습니다.
+
+## 실행 방법
+
+```bash
+# 포맷 → 린트 → 빌드 → 테스트 → 실행 전체 파이프라인
+./scripts/run.sh
+
+# 빌드 후 실행 (그래프 = 현재 디렉터리, Helix 키바인딩)
+lake build
+lake exe leanjournal
+
+# 그래프 디렉터리 지정
+lake exe leanjournal ~/notes
+lake exe leanjournal --graph ~/notes
+LEANJOURNAL_GRAPH=~/notes lake exe leanjournal
+
+# Emacs 키바인딩으로 시작
+lake exe leanjournal --emacs ~/notes
+
+# 비대화형 정적 스냅샷 출력
+lake exe leanjournal --snapshot ~/notes
+```
+
+그래프 디렉터리는 `--graph`(또는 위치 인자), 환경 변수 `LEANJOURNAL_GRAPH`, 현재 디렉터리 순으로 정합니다. `journals/`와 `pages/`는 처음 저장할 때 만들어집니다.
+
+## 단축키
+
+### Helix 키바인딩 (기본)
+
+| 모드 | 키 | 동작 |
+| :--- | :--- | :--- |
+| Normal | `j` / `k` / `↓` / `↑` | 블록 이동 (접힌 블록의 자식은 건너뜀) |
+| Normal | `gg` / `ge`, `C-d` / `C-u`, `C-f` / `C-b` | 처음 / 마지막, 반 페이지, 한 페이지 |
+| Normal | `o` / `O` | 아래 / 위에 새 블록을 만들고 편집 |
+| Normal | `a` / `i` / `c` | 블록 편집 (끝에서 / 앞에서 / 내용을 지우고) |
+| Normal | `Tab` 또는 `>` / `Shift+Tab` 또는 `<` | 서브트리 들여쓰기 / 내어쓰기 |
+| Normal | `z` | 접기 / 펴기 |
+| Normal | `x` 또는 `t` | `TODO → DOING → DONE → 없음` 순환 |
+| Normal | `d` / `Alt+d` / `y` / `p` / `P` | 서브트리 삭제(복사) / 복사 없이 삭제 / 복사 / 아래에 / 위에 붙여넣기 |
+| Normal | `Alt+k` / `Alt+j` (`Alt+↑`/`↓`) | 서브트리를 형제 위 / 아래로 이동 |
+| Normal | `u` / `U` | 실행 취소 / 다시 실행 |
+| Normal | `Enter` 또는 `gd` / `C-o` | 블록의 링크·태그 따라가기 / 이전 페이지로 |
+| Normal | `[` / `]` / `gt` / `gp` | 이전 날 / 다음 날 / 오늘 / 이름으로 페이지 열기 |
+| Normal | `/` 또는 `Space f` / `gr` 또는 `Space b` | 그래프 검색 / 백링크 |
+| Normal | `Space a` / `Space p` | 아젠다 / 페이지 목록 |
+| Normal | `Space s` / `Space d` | `SCHEDULED` / `DEADLINE` 지정 |
+| Normal | `Space w` / `Space W` / `Space k` / `Space q` | 저장 / 전체 저장 / 키맵 전환 / 종료 |
+| Normal | `:` / `?` / `C-c` | 커맨드 / 도움말 / 종료 |
+| Insert | `Enter` / `Esc` / `C-c` | 저장하고 아래에 새 블록 이어 쓰기 / 저장하고 끝내기 / 취소 |
+| Insert | `Tab` / `Shift+Tab` | 편집 중인 블록 들여쓰기 / 내어쓰기 |
+| Insert / Command | `←`/`→`, `C-a`/`C-e`, `C-w`, `C-u`/`C-k`, `C-r` | 커서 이동, 단어/줄 삭제, 삭제한 글 다시 넣기 |
+
+빈 새 블록에서 `Enter`나 `Esc`를 누르면 그 블록은 버리고 편집을 끝냅니다. 헤딩을 `TODO `로 시작하게 쓰면 할 일이 됩니다.
+
+### Emacs 키바인딩 (`--emacs`)
+
+> macOS 터미널에서 Option 키가 Meta로 동작하지 않는 경우, `ESC`를 누른 뒤 다음 키를 입력하면(`ESC x` = `M-x`) 동일하게 동작합니다.
+
+| 모드 | 키 | 동작 |
+| :--- | :--- | :--- |
+| Outline | `C-n` / `C-p` / `↓` / `↑` | 블록 이동 |
+| Outline | `M-<` / `M->`, `C-v` / `M-v` | 처음 / 마지막, 다음 / 이전 페이지 |
+| Outline | `C-o` / `C-c C-a` (`C-x a`) | 위 / 아래에 새 블록을 만들고 편집 |
+| Outline | `C-c C-e` / `M-e` / `C-x e` | 블록 편집 |
+| Outline | `M-→` / `M-←` (`M-f` / `M-b`) | 서브트리 들여쓰기 / 내어쓰기 |
+| Outline | `Tab` | 접기 / 펴기 (`org-cycle`) |
+| Outline | `C-c C-t` / `Space` | `TODO → DOING → DONE → 없음` 순환 (`org-todo`) |
+| Outline | `C-k` / `M-w` / `C-y` | 서브트리 kill / 복사 / 아래에 yank |
+| Outline | `M-p` / `M-n` (`Alt+↑`/`↓`) | 서브트리를 형제 위 / 아래로 이동 |
+| Outline | `C-/` / `C-x u` | 실행 취소 (다시 실행은 `M-x redo`) |
+| Outline | `Enter` 또는 `C-c C-o` / `M-,` | 링크·태그 따라가기 / 이전 페이지로 |
+| Outline | `C-c C-p` / `C-c C-n` / `C-c j` | 이전 날 / 다음 날 / 오늘 |
+| Outline | `C-s` / `C-c b` / `C-c a` | 그래프 검색 / 백링크 / 아젠다 |
+| Outline | `C-x C-f` / `C-x b` | 이름으로 페이지 열기 / 페이지 목록 |
+| Outline | `C-c C-s` / `C-c C-d` | `SCHEDULED` / `DEADLINE` 지정 |
+| Outline | `C-x C-s` / `C-x s` | 저장 / 전체 저장 |
+| Outline | `C-x C-c` / `M-x` / `C-h` / `C-c m` | 종료 / 커맨드 / 도움말 / 키맵 전환 |
+| 편집 | `Enter` / `ESC ESC` / `C-g` | 저장하고 이어 쓰기 / 저장하고 끝내기 / 취소 |
+| 편집 | `Tab` / `Shift+Tab` | 편집 중인 블록 들여쓰기 / 내어쓰기 |
+| 편집 / M-x | `C-a`/`C-e`, `C-b`/`C-f`, `M-b`/`M-f`, `C-d`, `C-k`, `C-u`, `C-w`, `M-d`, `C-y` | 커서 이동, 삭제(kill), yank |
+
+### 결과 목록 (검색 · 백링크 · 아젠다 · 페이지 목록)
+
+두 키맵에서 같습니다: `↑`/`↓`, `j`/`k`, `C-n`/`C-p`로 이동, `Enter`로 열기, `q` / `Esc` / `C-g`로 닫기.
+
+### 커맨드 (`:` 또는 `M-x`)
+
+| 커맨드 | 동작 |
+| :--- | :--- |
+| `w` / `wa` / `wq` | 현재 페이지 저장 / 전체 저장 / 전체 저장 후 종료 |
+| `q` / `q!` | 종료 (미저장 변경이 있으면 거절) / 변경을 버리고 종료 |
+| `page <이름>` / `pages` | 페이지 열기(없으면 생성) / 페이지 목록 |
+| `today` / `prev` / `next` / `back` | 오늘 / 이전 날 / 다음 날 / 이전 페이지 |
+| `search <글>` / `backlinks` / `agenda` / `follow` | 검색 / 백링크 / 아젠다 / 링크 따라가기 |
+| `schedule <날짜>` / `deadline <날짜>` | 날짜는 `2026-12-24`, `today`, `tomorrow`, `+3`, 지울 때는 `none` |
+| `add <글>` / `todo` / `indent` / `outdent` / `fold` / `undo` / `redo` | 블록 추가와 편집 동작 |
+| `reload` | 디스크에서 그래프를 다시 읽기 (미저장 페이지는 유지) |
+| `keymap helix\|emacs` / `help` | 키맵 전환 / 도움말 |
 
 ## 아키텍처
 
@@ -10,7 +152,7 @@ Lake **워크스페이스(모노레포)** 로 구성된 Clean Architecture입니
 ```text
 LeanJournal/                      워크스페이스 루트 = 컴포지션 루트
 ├── lakefile.lean                 계층 패키지 require, 실행 파일·테스트 타깃
-├── Main.lean                     순수 계층과 터미널 어댑터를 조립 (effect)
+├── Main.lean                     순수 계층과 어댑터를 조립 (effect)
 ├── LeanJournal/Cli.lean          CLI 옵션 파싱 (pure)
 ├── Tests.lean, Tests/            계층별 스펙 (Domain/Application/Presentation/Infrastructure)
 └── packages/
@@ -22,113 +164,45 @@ LeanJournal/                      워크스페이스 루트 = 컴포지션 루�
 
 | 패키지 | 순수성 | 역할 |
 | :--- | :--- | :--- |
-| `JournalDomain` | 순수 | 도메인 모델. 값 객체 `TaskTitle`(공백 제거·빈 제목 불가, 스마트 생성자), 엔티티 `TaskItem`/`TaskStatus`, 애그리거트 `TaskList` |
-| `JournalApplication` | 순수 | 유스케이스. DCI의 Data·Role·Context, ADT 상태 머신과 전이 함수 `step`, 포트(`Ports m`), 포트 위에서 도는 루프 `Program` |
-| `JournalPresentation` | 순수 | 뷰. `Session → Frame` (장치 독립적인 스타일 있는 줄 목록) |
-| `JournalInfrastructure` | 부수효과 | `native/tty.c` termios FFI, 키 바이트 디코더, `Frame → ANSI` 인코더, `Ports IO` 구현 |
+| `JournalDomain` | 순수 | 값 객체 `Date`, 엔티티 `Block`/`Marker`, 애그리거트 `Page`(아웃라인 연산), `Org`(파서·직렬화기), `Link`(참조 추출), `PageId`(페이지 ↔ 파일 경로) |
+| `JournalApplication` | 순수 | 유스케이스. DCI의 Data·Role·Context, ADT 상태 머신과 전이 함수 `step`, 이펙트 요청(`Effect`), 포트(`Ports m`), 포트 위에서 도는 루프 `Program` |
+| `JournalPresentation` | 순수 | 뷰. `Session → Frame` (장치 독립적인 스타일 있는 줄 목록), 전각 문자 폭 계산 |
+| `JournalInfrastructure` | 부수효과 | `native/tty.c` termios FFI, `native/clock.c` 날짜 FFI, 키 바이트·UTF-8 디코더, `Frame → ANSI` 인코더, 그래프 디렉터리 읽기·쓰기, `Ports IO` 구현 |
 
 ### 설계 원칙과 코드 대응
 
-- **도메인 주도 설계**: [packages/domain](packages/domain) 은 키맵·터미널·렌더링을 전혀 모릅니다. `TaskList`의 모든 연산은 전함수이며, 잘못된 인덱스는 `Option`으로 거절합니다.
+- **도메인 주도 설계**: [packages/domain](packages/domain) 은 키맵·터미널·파일 시스템을 전혀 모릅니다. `Page`는 블록을 파일에 적힌 순서대로 평평하게 담고 깊이는 `level`로 나타냅니다(Org 파일과 같은 표현). 서브트리는 "뒤따르는, 더 깊은 블록들"이며 모든 연산은 전함수이고, 적용할 수 없으면 `Option`으로 거절합니다.
 - **DCI (Data · Context · Interaction)**
-  - *Data* ([Data/](packages/application/JournalApplication/Data)): `Board`, `History`, `KillRing`, `LineBuffer` — 유스케이스를 모르는 단순 데이터
-  - *Role* ([Roles/](packages/application/JournalApplication/Roles)): 타입클래스로 표현한 역할 계약 — `Worklist`(커서가 있는 체크리스트), `Timeline`(undo/redo), `Register`(한 칸짜리 레지스터; 태스크 클립보드와 kill-ring이 같은 역할을 수행)
-  - *Context* ([Contexts/](packages/application/JournalApplication/Contexts)): `Curation`(태스크 편집), `Composition`(프롬프트 텍스트 편집). 역할 수행자를 묶고, 상호작용은 `Curation → Curation × Report` 형태의 순수 함수
-- **함수형 프로그래밍**: 상태는 불변 값, 전이는 순수 함수, 효과는 `Ports m` 레코드로 추상화됩니다. `Program.loop`는 임의의 모나드 위에서 동작하므로 테스트에서는 `StateM`으로 IO 없이 실행합니다.
+  - *Data* ([Data/](packages/application/JournalApplication/Data)): `Board`(페이지 + 커서), `Library`(메모리에 올린 그래프 전체), `Results`, `History`, `KillRing`, `LineBuffer`
+  - *Role* ([Roles/](packages/application/JournalApplication/Roles)): `Outliner`(커서가 있는 아웃라인), `Timeline`(undo/redo), `Register`(한 칸짜리 레지스터; 블록 클립보드와 kill-ring이 같은 역할을 수행)
+  - *Context* ([Contexts/](packages/application/JournalApplication/Contexts)): `Curation`(아웃라인 편집), `Composition`(한 줄 텍스트 편집), `Inquiry`(백링크·검색·아젠다 조회)
+- **함수형 코어, 명령형 셸**: 그래프는 시작할 때 모두 읽어 `Library`에 담으므로 페이지 이동·검색·백링크는 순수 함수입니다. 파일 쓰기는 전이 함수가 세션의 `outbox`에 `Effect.write`를 넣어 **요청**하고, `Program.loop`가 포트로 수행한 뒤 결과를 `Event.written`으로 되돌려 줍니다. 그래서 저장·종료 흐름까지 IO 없이 테스트합니다.
 - **ADT 상태 머신 + 순수 전이 함수** ([Machine/](packages/application/JournalApplication/Machine), [Transitions/](packages/application/JournalApplication/Transitions))
 
   ```lean
   inductive AppState | running (session : Session) | halted
   inductive Dialogue | helix (mode : HelixMode) | emacs (mode : EmacsMode)
-  inductive HelixMode | normal (pending : HelixPending) | prompt (prompt : Prompt) | help
-  inductive EmacsMode | list (pending : EmacsPrefix) | minibuffer (prompt : Prompt) (metaArmed : Bool) | help
+  inductive PromptPurpose | block (origin : Board) (fresh : Bool) | command
   inductive Event | key (key : Key) | resized (viewport : Viewport) | inputClosed
+                  | written (id : PageId) (page : Page) (error : Option String)
+                  | scanned (files : List (String × String))
+  inductive Effect | write (id : PageId) (page : Page) | rescan
 
   def step : AppState → Event → AppState
   ```
 
-  "Emacs 키맵에서 Helix goto 대기", "프롬프트 밖에 남아 있는 입력 버퍼", "텍스트 범위를 벗어난 입력 커서"(`LineBuffer`는 zipper) 같은 잘못된 상태는 타입으로 표현할 수 없습니다. 선택 커서 불변식은 `step_valid`로, `halted`가 흡수 상태임은 `step_halted`로 증명되어 있습니다.
+  블록 편집은 제자리에서 이루어지고, 편집을 시작할 때의 `Board`를 프롬프트가 들고 있다가 취소하면 되돌리고 저장하면 undo 지점으로 남깁니다. "저장하지 않은 변경"은 플래그가 아니라 `page != disk` 비교이므로, 변경을 모두 실행 취소하면 다시 깨끗한 상태가 됩니다.
+
+### 증명된 것과 테스트로 확인한 것
+
+- **증명**: 모든 전이가 선택 커서를 범위 안에 둔다(`step_valid`), `halted`는 흡수 상태다(`step_halted`), 입력 커서는 텍스트를 벗어날 수 없다(`LineBuffer`는 zipper).
+- **테스트**: Org 읽기 → 쓰기 왕복이 바이트 단위로 같다는 것, 아웃라인 연산, 두 키맵의 동작, 저장·종료 흐름, 화면 폭 계산은 `lake test`의 스펙으로 확인합니다. Org 왕복은 정리로 증명하지 않았습니다.
 
 ### 실행 흐름
 
 ```text
 tty.c ──bytes──▶ KeyDecoder ──Signal──▶ Program.loop ──Event──▶ step (pure)
-                                             │                      │
-stdout ◀──ANSI── Ansi.interactive ◀──Frame── View.frame ◀──Session──┘
+                                          │  ▲                     │
+journals/*.org ◀── Storage ◀──Effect──────┘  └──Event.written──────┤
+stdout ◀──ANSI── Ansi.interactive ◀──Frame── View.frame ◀──Session─┘
 ```
-
-## 실행 방법
-
-```bash
-# 포맷 → 린트 → 빌드 → 테스트 → 실행 전체 파이프라인
-./scripts/run.sh
-
-# 빌드 후 직접 인터랙티브 TUI 실행 (기본: Helix 키바인딩)
-lake build
-lake exe leanjournal
-
-# Emacs 키바인딩으로 시작
-lake exe leanjournal --emacs
-# 또는
-lake exe leanjournal --keymap emacs
-
-# Helix Editor 키바인딩으로 시작
-lake exe leanjournal --helix
-# 또는
-lake exe leanjournal --keymap helix
-
-# 비대화형 정적 스냅샷 출력
-lake exe leanjournal --snapshot --helix
-lake exe leanjournal --snapshot --emacs
-```
-
-## 키바인딩 전환
-
-- **실행 중 빠른 전환**: `Tab` (Helix ↔ Emacs 즉시 전환, 도움말 화면에서도 동작)
-- **Helix 방식**: `Space` → `k`, 또는 `:keymap emacs` / `:emacs` / `:keymap helix` / `:helix`
-- **Emacs 방식**: `C-c m`, 또는 `M-x helix-mode` / `M-x emacs-mode` / `M-x toggle-keymap`
-
-## 단축키
-
-### Helix Editor 키바인딩 (`--helix`)
-
-| 모드 | 키 | 동작 |
-| :--- | :--- | :--- |
-| Normal | `j` / `k` / `↓` / `↑` | 항목 이동 |
-| Normal | `gg` / `ge` / `gt` / `gb` | 처음 / 마지막 / 화면 상단 / 화면 하단 이동 (Goto 모드) |
-| Normal | `C-d` / `C-u` / `C-f` / `C-b` | 반 페이지 / 한 페이지 스크롤 (`PageDown`/`PageUp`) |
-| Normal | `Enter` / `x` / `t` | 완료 상태 토글 |
-| Normal | `o` / `O` | 선택 항목 아래 / 위에 새 항목 추가 |
-| Normal | `a` / `i` / `c` | 선택 항목 편집 (끝에서 추가 / 앞에서 삽입 / 전체 변경) |
-| Normal | `d` / `Alt+d` | 삭제 및 레지스터 복사 / 복사 없이 삭제 |
-| Normal | `y` / `p` / `P` | 복사(Yank) / 아래에 붙여넣기 / 위에 붙여넣기 |
-| Normal | `u` / `U` | 실행 취소(Undo) / 다시 실행(Redo) |
-| Normal | `Alt+k` / `Alt+j` (`Alt+↑`/`↓`) | 선택 항목 위로 / 아래로 순서 이동 |
-| Normal | `Space` | Space 리더 메뉴 (`SPC`/`c`: 토글, `a`: 추가, `k`: 키맵 전환, `?`: 도움말, `q`: 종료) |
-| Normal | `:` | 커맨드 모드 (`:q`, `:keymap emacs`, `:add <제목>`, `:clear-done`, `:help`) |
-| Normal | `?` / `Tab` / `C-c` | 도움말 오버레이 / 키맵 전환 / 종료 |
-| Insert / Command | `←`/`→`, `C-a`/`C-e`, `C-w`, `C-u`/`C-k`, `C-r` | 커서 이동, 단어/줄 삭제, 레지스터 삽입 |
-| Insert / Command | `Enter` / `Esc` | 저장·실행 / Normal 모드 복귀 |
-
-### Emacs 키바인딩 (`--emacs`)
-
-> macOS 터미널에서 Option 키가 Meta로 동작하지 않는 경우, `ESC`를 누른 뒤 다음 키를 입력하면(`ESC x` = `M-x`, `ESC <` = `M-<` 등) 동일하게 동작합니다.
-
-| 모드 | 키 | 동작 |
-| :--- | :--- | :--- |
-| List | `C-n` / `C-p` / `↓` / `↑` | 다음 / 이전 항목 이동 (`next-line` / `previous-line`) |
-| List | `M-<` / `M->` (`Home`/`End`) | 목록 처음 / 끝으로 이동 (`beginning/end-of-buffer`) |
-| List | `C-v` / `M-v` (`PageDown`/`PageUp`) | 다음 / 이전 페이지 스크롤 |
-| List | `C-c C-t` / `Enter` / `Space` | 완료 상태 토글 (`org-todo`) |
-| List | `C-o` / `C-c C-a` / `C-x a` | 새 항목 추가 (`open-line`) |
-| List | `C-c C-e` / `M-e` / `C-x e` | 선택 항목 편집 |
-| List | `C-k` / `C-c C-k` / `C-x k` | 선택 항목 삭제 및 kill-ring 저장 (`kill-line`) |
-| List | `M-w` / `C-y` | kill-ring 복사 (`kill-ring-save`) / 붙여넣기 (`yank`) |
-| List | `C-/` / `C-x u` | 실행 취소 (`undo`) |
-| List | `M-p` / `M-n` (`Alt+↑`/`↓`) | 선택 항목 위로 / 아래로 순서 이동 |
-| List | `M-x` (또는 `ESC x`) | 미니버퍼 커맨드 (`helix-mode`, `emacs-mode`, `add-task`, `clear-done`, `help`, `quit`) |
-| List | `C-x C-c` | 종료 (`save-buffers-kill-terminal`) |
-| List | `C-g` / `C-h` / `C-c m` / `Tab` | 프리픽스 취소 / 도움말 / 키맵 전환 |
-| Minibuffer | `C-a`/`C-e`, `C-b`/`C-f`, `M-b`/`M-f` | 줄 처음/끝, 문자/단어 단위 커서 이동 |
-| Minibuffer | `C-d`, `Backspace`, `C-k`, `C-u`, `C-w`, `M-d`, `C-y` | 문자/줄/단어 삭제(kill) 및 붙여넣기(`yank`) |
-| Minibuffer | `Enter` / `C-g` | 저장·실행 / 취소 (`keyboard-quit`) |

@@ -1,0 +1,159 @@
+import JournalDomain.Block
+
+namespace JournalDomain
+
+/-- Aggregate root: one Org file as an outline. Blocks are stored flat, in file order;
+a block's subtree is the run of following blocks with a deeper level. Every operation is
+a total pure function; positional operations return `none` when they do not apply. -/
+structure Page where
+  /-- Lines before the first heading (`#+TITLE:` and the like), kept verbatim. -/
+  preamble : List String := []
+  blocks : Array Block := #[]
+  deriving Repr, BEq, DecidableEq, Inhabited
+
+namespace Page
+
+def size (p : Page) : Nat :=
+  p.blocks.size
+
+/-- Nothing worth writing to disk. -/
+def isBlank (p : Page) : Bool :=
+  p.blocks.isEmpty && p.preamble.isEmpty
+
+def get? (p : Page) (idx : Nat) : Option Block :=
+  p.blocks[idx]?
+
+/-- Level of the block at `idx` (`0` when there is none). -/
+def levelAt (p : Page) (idx : Nat) : Nat :=
+  ((p.get? idx).map (·.level)).getD 0
+
+/-- Index just past the subtree rooted at `idx`. -/
+def subtreeEnd (p : Page) (idx : Nat) : Nat :=
+  Id.run do
+    let level := p.levelAt idx
+    let mut stop := p.size
+    for j in [idx + 1:p.size] do
+      if p.levelAt j ≤ level then
+        stop := j
+        break
+    return stop
+
+def slice (p : Page) (start stop : Nat) : Array Block :=
+  p.blocks.extract start stop
+
+/-- The block at `idx` together with its descendants. -/
+def subtree (p : Page) (idx : Nat) : Array Block :=
+  p.slice idx (p.subtreeEnd idx)
+
+/-- Replace the blocks in `[start, stop)` with `replacement`. -/
+def splice (p : Page) (start stop : Nat) (replacement : Array Block) : Page :=
+  { p with blocks := p.blocks.extract 0 start ++ replacement ++ p.blocks.extract stop p.size }
+
+def modify (p : Page) (idx : Nat) (f : Block → Block) : Page :=
+  { p with blocks := p.blocks.modify idx f }
+
+private def mapRange (p : Page) (start stop : Nat) (f : Block → Block) : Page :=
+  { p with
+    blocks := p.blocks.mapIdx fun i block => if start ≤ i && i < stop then f block else block }
+
+def hasChildren (p : Page) (idx : Nat) : Bool :=
+  idx < p.size && p.levelAt (idx + 1) > p.levelAt idx
+
+/-- Indices of the blocks not hidden inside a collapsed ancestor, in order. -/
+def visible (p : Page) : Array Nat :=
+  Id.run do
+    let mut out : Array Nat := #[]
+    let mut hideBelow : Option Nat := none
+    let mut idx := 0
+    for block in p.blocks do
+      let hidden :=
+        match hideBelow with
+        | some level => block.level > level
+        | none => false
+      if !hidden then
+        out := out.push idx
+        hideBelow := if block.collapsed then some block.level else none
+      idx := idx + 1
+    return out
+
+/-- The closest earlier block on the same level, unless a shallower block comes first. -/
+def prevSibling? (p : Page) (idx : Nat) : Option Nat :=
+  Id.run do
+    let level := p.levelAt idx
+    for k in [0:idx] do
+      let j := idx - 1 - k
+      let other := p.levelAt j
+      if other < level then
+        return none
+      if other == level then
+        return some j
+    return none
+
+/-- Count blocks whose workflow keyword is still open. -/
+def openCount (p : Page) : Nat :=
+  p.blocks.foldl (fun acc block => if block.isOpen then acc + 1 else acc) 0
+
+/-! ### Editing -/
+
+/-- Shift `blocks` so that the first one sits on level `target`. -/
+def relevel (blocks : Array Block) (target : Nat) : Array Block :=
+  match blocks[0]? with
+  | none => blocks
+  | some root =>
+    blocks.map fun block => { block with level := max 1 (block.level + target - root.level) }
+
+/-- Insert `blocks` as a sibling after the subtree at `idx` (or just before `idx`);
+returns the page and the index of the first inserted block. -/
+def insertNear (p : Page) (after : Bool) (idx : Nat) (blocks : Array Block) : Page × Nat :=
+  if idx < p.size then
+    let pos := if after then p.subtreeEnd idx else idx
+    (p.splice pos pos (relevel blocks (p.levelAt idx)), pos)
+  else (p.splice p.size p.size (relevel blocks 1), p.size)
+
+/-- Remove the subtree at `idx`; returns the removed blocks and the remaining page. -/
+def remove (p : Page) (idx : Nat) : Option (Array Block × Page) :=
+  if idx < p.size then
+    let stop := p.subtreeEnd idx
+    some (p.slice idx stop, p.splice idx stop #[])
+  else none
+
+/-- Make the subtree at `idx` a child of its previous sibling. -/
+def indent (p : Page) (idx : Nat) : Option Page :=
+  if idx == 0 || idx ≥ p.size || p.levelAt (idx - 1) < p.levelAt idx then none
+  else
+    let shifted :=
+      p.mapRange idx (p.subtreeEnd idx) fun block => { block with level := block.level + 1 }
+    match p.prevSibling? idx with
+    | some parent => some (shifted.modify parent (·.setCollapsed false))
+    | none => some shifted
+
+/-- Move the subtree at `idx` one level out. -/
+def outdent (p : Page) (idx : Nat) : Option Page :=
+  if idx < p.size && p.levelAt idx > 1 then
+    some (p.mapRange idx (p.subtreeEnd idx) fun block => { block with level := block.level - 1 })
+  else none
+
+/-- Swap the subtree at `idx` with its previous sibling; returns its new index. -/
+def moveUp (p : Page) (idx : Nat) : Option (Page × Nat) :=
+  if idx < p.size then
+    (p.prevSibling? idx).map fun sibling =>
+      let stop := p.subtreeEnd idx
+      (p.splice sibling stop (p.slice idx stop ++ p.slice sibling idx), sibling)
+  else none
+
+/-- Swap the subtree at `idx` with its next sibling; returns its new index. -/
+def moveDown (p : Page) (idx : Nat) : Option (Page × Nat) :=
+  let next := p.subtreeEnd idx
+  if idx < p.size && next < p.size && p.levelAt next == p.levelAt idx then
+    let stop := p.subtreeEnd next
+    some (p.splice idx stop (p.slice next stop ++ p.slice idx next), idx + (stop - next))
+  else none
+
+/-- Fold or unfold the block at `idx`; `none` when it has no children. -/
+def toggleFold (p : Page) (idx : Nat) : Option Page :=
+  if p.hasChildren idx then some (p.modify idx fun block => block.setCollapsed !block.collapsed)
+  else none
+
+end Page
+
+end JournalDomain

@@ -37,6 +37,9 @@ example : decodeBytes [27, 127] = .key .altBackspace :=
 example : decodeBytes [31] = .key (.ctrl '/') :=
   rfl
 
+example : decodeBytes [27, 91, 90] = .key .backTab :=
+  rfl
+
 private def stripAnsi (s : String) : String :=
   Id.run do
     let mut out : List Char := []
@@ -67,12 +70,18 @@ def suite : List (IO Bool) :=
     assertEq "decode Alt+Up" (decodeBytes [27, 91, 49, 59, 51, 65]) (.key .altUp),
     assertEq "decode read timeout" (decodeBytes [256]) .idle,
     assertEq "decode end of input" (decodeBytes [257]) .closed,
+    assertEq "decode UTF-8 Hangul" (decodeUtf8 [0xED, 0x95, 0x9C]) (some '한'),
+    assertEq "decode UTF-8 two-byte sequence" (decodeUtf8 [0xC3, 0xA9]) (some 'é'),
+    assertEq "decode UTF-8 four-byte sequence" (decodeUtf8 [0xF0, 0x9F, 0x98, 0x80]) (some '😀'),
+    assertEq "decode UTF-8 rejects a truncated sequence" (decodeUtf8 [0xED, 0x95]) none,
+    assertEq "decode UTF-8 rejects a bad continuation byte" (decodeUtf8 [0xC3, 0x41]) none,
+    assertEq "utf8Length of a Hangul lead byte" (utf8Length 0xED) 3,
     assertEq "Ansi leaves unstyled text untouched" (Ansi.encodeSpan { text := "hi" }) "hi",
     assertEq "Ansi wraps styled text in SGR codes" (Ansi.encodeSpan styled)
       (Ansi.csi "1m" ++ Ansi.csi "36m" ++ "hi" ++ Ansi.reset),
     assertEq "Ansi encoding preserves the visible text"
       ((stripAnsi snapshot).splitOn "\n" |>.map String.length) (List.replicate 24 80),
-    assertTrue "Ansi.plain snapshot shows HELIX" ((snapshot.splitOn "Keymap: HELIX").length > 1),
+    assertTrue "Ansi.plain snapshot shows HELIX" ((snapshot.splitOn "HELIX · NOR").length > 1),
     assertTrue "Ansi.interactive omits clearToEndOfLine on full frame"
       (((Ansi.interactive frame).splitOn Ansi.clearToEndOfLine).length == 1)]
 

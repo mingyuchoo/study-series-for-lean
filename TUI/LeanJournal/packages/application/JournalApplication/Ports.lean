@@ -3,6 +3,8 @@ import JournalApplication.Machine.Session
 
 namespace JournalApplication
 
+open JournalDomain
+
 /-- What the input device reports each time it is polled. -/
 inductive Signal where
   | key (key : Key)
@@ -25,5 +27,11 @@ structure Ports (m : Type → Type) where
   present : Session → m Unit
   /-- Blank the display (before redrawing at a new size). -/
   clear : m Unit
+  /-- Today's date in the local time zone. -/
+  today : m Date
+  /-- Every `.org` file of the graph as `(graph-relative path, text)`. -/
+  readGraph : m (List (String × String))
+  /-- Write `text` to a graph-relative path; returns an error message on failure. -/
+  writeFile : String → String → m (Option String)
 
 end JournalApplication

@@ -4,9 +4,11 @@ import JournalApplication.Machine.Keymap
 
 namespace JournalApplication
 
-/-- What the text being typed in the prompt is for. -/
+/-- What the text being typed is for. A block is edited in place: `origin` is the board
+as it was before the edit began (restored on cancel, checkpointed on save) and `fresh`
+tells whether the block was created for this edit. -/
 inductive PromptPurpose where
-  | task (target : EditTarget)
+  | block (origin : Board) (fresh : Bool)
   | command
   deriving Repr, BEq, DecidableEq
 
@@ -15,6 +17,12 @@ structure Prompt where
   purpose : PromptPurpose
   draft : LineBuffer := {}
   deriving Repr, BEq, DecidableEq
+
+/-- Whether the prompt edits a block in place (rather than a command line at the bottom). -/
+def Prompt.isInline (prompt : Prompt) : Bool :=
+  match prompt.purpose with
+  | .block _ _ => true
+  | .command => false
 
 /-- Helix leader key awaiting its second key. -/
 inductive HelixPending where
@@ -59,7 +67,7 @@ def keymap : Dialogue → Keymap
   | .helix _ => .helix
   | .emacs _ => .emacs
 
-/-- The resting state of a keymap: browsing the list with no chord pending. -/
+/-- The resting state of a keymap: browsing the outline with no chord pending. -/
 def browsing : Keymap → Dialogue
   | .helix => .helix (.normal .idle)
   | .emacs => .emacs (.list .idle)

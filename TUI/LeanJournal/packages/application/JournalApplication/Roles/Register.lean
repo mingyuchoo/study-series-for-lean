@@ -6,16 +6,16 @@ namespace JournalApplication
 open JournalDomain
 
 /-- Role: a single-slot register that keeps the last `α` put into it.
-Played by the task clipboard (`Option TaskItem`) and by the prompt `KillRing`. -/
+Played by the block clipboard (`Option (Array Block)`) and by the prompt `KillRing`. -/
 class Register (ρ : Type) (α : outParam Type) where
   /-- Remember a value, replacing the previous one. -/
   store : α → ρ → ρ
   /-- The remembered value, if any. -/
   peek : ρ → Option α
 
-/-- The task clipboard plays `Register` for yanked/deleted tasks. -/
-instance : Register (Option TaskItem) TaskItem where
-  store item _ := some item
+/-- The block clipboard plays `Register` for yanked/deleted subtrees. -/
+instance : Register (Option (Array Block)) (Array Block) where
+  store blocks _ := some blocks
   peek slot := slot
 
 /-- The kill ring plays `Register` for killed text; killing nothing keeps the previous text. -/

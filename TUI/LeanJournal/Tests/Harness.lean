@@ -17,9 +17,24 @@ def assertEq [BEq α] [Repr α] (name : String) (actual expected : α) : IO Bool
 def assertTrue (name : String) (cond : Bool) : IO Bool :=
   assertEq name cond true
 
-/-- A fresh running application. -/
+/-- The day the test sessions run on (a Thursday). -/
+def today : Date :=
+  ⟨2026, 12, 3⟩
+
+def journalText : String :=
+  "* TODO buy milk [[Groceries]]\n* Study Lean #lean\n** DONE first proof\n** notes\nbody line\n* last\n"
+
+/-- A small graph: two journals and two pages, as `(path, text)` pairs. -/
+def sampleFiles : List (String × String) :=
+  [("journals/2026_12_03.org", journalText),
+    ("journals/2026_12_02.org",
+      "* WAITING reply about [[Groceries]]\nDEADLINE: <2026-12-01 Tue>\n"),
+    ("pages/Groceries.org", "#+TITLE: Groceries\n* list\n** milk\n"),
+    ("pages/Lean.org", "* A theorem prover\n"), ("notes/ignored.org", "* not part of the graph\n")]
+
+/-- A fresh running application on today's journal of the sample graph. -/
 def start (keymap : Keymap) (rows : Nat := 24) (cols : Nat := 80) : AppState :=
-  .running (Session.initial { rows := rows, cols := cols } keymap)
+  .running (Session.initial { rows := rows, cols := cols } keymap today sampleFiles "test")
 
 /-- Feed key presses through the pure transition function. -/
 def press (state : AppState) (keys : List Key) : AppState :=
@@ -29,22 +44,62 @@ def press (state : AppState) (keys : List Key) : AppState :=
 def typeText (state : AppState) (text : String) : AppState :=
   press state (text.toList.map Key.char)
 
+/-- Run a Helix `:` command. -/
+def cmd (state : AppState) (text : String) : AppState :=
+  press (typeText (press state [.char ':']) text) [.enter]
+
+/-- Run an Emacs `M-x` command. -/
+def mx (state : AppState) (text : String) : AppState :=
+  press (typeText (press state [.alt 'x']) text) [.enter]
+
+/-- Perform the pending writes as if they all succeeded, as the shell would. -/
+def settle (state : AppState) (fuel : Nat := 20) : AppState :=
+  match fuel, state with
+  | fuel + 1, .running session =>
+    match session.outbox with
+    | .write id page :: rest =>
+      settle (step (.running { session with outbox := rest }) (.written id page none)) fuel
+    | _ => state
+  | _, _ => state
+
 /-- The live session (a blank one if the application halted). -/
 def sess (state : AppState) : Session :=
-  state.session?.getD { board := {}, dialogue := .browsing .helix }
+  state.session?.getD { today := today, current := .journal today, dialogue := .browsing .helix }
 
-def taskCount (state : AppState) : Nat :=
-  (sess state).board.tasks.size
-
-def doneCount (state : AppState) : Nat :=
-  (sess state).board.tasks.doneCount
+def blockCount (state : AppState) : Nat :=
+  (sess state).board.page.size
 
 def selected (state : AppState) : Nat :=
   (sess state).board.selected
 
-/-- Title of the task at `idx` (empty string if there is none). -/
-def titleAt (state : AppState) (idx : Nat) : String :=
-  (((sess state).board.tasks.get? idx).map fun item => item.title.text).getD ""
+/-- Heading text of the block at `idx` (empty string if there is none). -/
+def headAt (state : AppState) (idx : Nat) : String :=
+  (((sess state).board.page.get? idx).map Block.headText).getD ""
+
+def levels (state : AppState) : List Nat :=
+  (sess state).board.page.blocks.toList.map (·.level)
+
+def bodyAt (state : AppState) (idx : Nat) : List String :=
+  (((sess state).board.page.get? idx).map (·.body)).getD []
+
+def pageTitle (state : AppState) : String :=
+  (sess state).current.title
+
+def isDirty (state : AppState) : Bool :=
+  (sess state).document.dirty
+
+/-- Paths the session has asked to be written. -/
+def writes (state : AppState) : List String :=
+  (sess state).outbox.filterMap fun effect =>
+    match effect with
+    | .write id _ => some id.path
+    | .rescan => none
+
+/-- Texts of the result list on screen (empty when the outline is shown). -/
+def hitTexts (state : AppState) : List String :=
+  match (sess state).lens with
+  | .results list => list.hits.toList.map (·.text)
+  | .outline => []
 
 def keymapLabel (state : AppState) : String :=
   (sess state).keymap.label

@@ -4,17 +4,9 @@ namespace JournalApplication
 
 open JournalDomain
 
-/-- Where a freshly typed title lands on the checklist. -/
-inductive EditTarget where
-  | appendEnd
-  | insertBelow (idx : Nat)
-  | insertAbove (idx : Nat)
-  | editAt (idx : Nat)
-  deriving Repr, BEq, DecidableEq
-
-/-- Data: the checklist plus the selection cursor; this is the unit of undo/redo. -/
+/-- Data: the page being edited plus the selection cursor; this is the unit of undo/redo. -/
 structure Board where
-  tasks : TaskList := {}
+  page : Page := {}
   selected : Nat := 0
   deriving Repr, BEq, DecidableEq, Inhabited
 
@@ -31,29 +23,51 @@ theorem clampIndex_lt {idx size : Nat} (h : 0 < size) : clampIndex idx size < si
   simp only [hne, Bool.false_eq_true, ↓reduceIte]
   omega
 
+/-- A short name for a block, for status messages. -/
+def blockLabel (block : Block) : String :=
+  let text := block.headText
+  if text.isEmpty then "(empty block)"
+  else if text.length ≤ 40 then text else String.ofList (text.toList.take 39) ++ "…"
+
 namespace Board
 
-/-- Invariant: the selection cursor always names a task (or is `0` on an empty list). -/
+/-- Invariant: the selection cursor always names a block (or is `0` on an empty page). -/
 def Valid (b : Board) : Prop :=
-  (b.tasks.size = 0 → b.selected = 0) ∧ (0 < b.tasks.size → b.selected < b.tasks.size)
+  (b.page.size = 0 → b.selected = 0) ∧ (0 < b.page.size → b.selected < b.page.size)
 
-/-- Clamp the selection so that `Board.Valid` holds. -/
+/-- The selection moved up to the nearest block that is not folded away. -/
+def snapped (b : Board) : Nat :=
+  ((b.page.visible.filter (· ≤ b.selected)).back?).getD b.selected
+
+/-- Put the selection on a visible block and clamp it so that `Board.Valid` holds. -/
 def normalize (b : Board) : Board :=
-  { b with selected := clampIndex b.selected b.tasks.size }
+  { b with selected := clampIndex b.snapped b.page.size }
 
 theorem normalize_valid (b : Board) : b.normalize.Valid := by
   refine ⟨?_, ?_⟩
   · intro h0
     simp only [normalize] at h0 ⊢
     rw [h0]
-    exact clampIndex_zero b.selected
+    exact clampIndex_zero b.snapped
   · intro hpos
     exact clampIndex_lt hpos
 
-/-- Index of the first task shown when `slots` rows are available (keeps the selection visible). -/
-def windowStart (b : Board) (slots : Nat) : Nat :=
-  if slots == 0 || b.tasks.size ≤ slots then 0
-  else if b.selected + 1 > slots then b.selected + 1 - slots else 0
+/-- The block under the cursor. -/
+def focused? (b : Board) : Option Block :=
+  b.page.get? b.selected
+
+/-- Move the cursor by `count` visible blocks. -/
+def moveBy (b : Board) (down : Bool) (count : Nat) : Board :=
+  let rows := b.page.visible
+  let pos := (rows.findIdx? (· == b.selected)).getD 0
+  let target := if down then min (pos + count) (rows.size - 1) else pos - count
+  { b with selected := (rows[target]?).getD b.selected }
+
+def selectFirst (b : Board) : Board :=
+  { b with selected := 0 }
+
+def selectLast (b : Board) : Board :=
+  { b with selected := (b.page.visible.back?).getD 0 }
 
 end Board
 

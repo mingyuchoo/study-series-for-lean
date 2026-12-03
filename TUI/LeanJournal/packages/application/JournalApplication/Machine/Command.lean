@@ -9,53 +9,87 @@ open JournalDomain
 inductive Command where
   | cancel
   | quit
+  | forceQuit
+  | write
+  | writeAll
+  | writeQuit
+  | reload
   | useKeymap (keymap : Keymap)
   | toggleKeymap
   | help
-  | clearDone
   | undo
   | redo
-  | toggle
+  | cycle
   | delete
   | paste
   | edit
-  /-- `add` alone opens the prompt; `add <title>` adds the task directly. -/
-  | add (title : Option TaskTitle)
+  | indent
+  | outdent
+  | fold
+  /-- `add` alone starts a new block; `add <text>` adds it directly. -/
+  | add (text : Option String)
+  | today
+  | journalStep (forward : Bool)
+  | back
+  /-- `page` alone lists the pages; `page <name>` opens (or creates) one. -/
+  | page (name : Option String)
+  | search (query : String)
+  | backlinks
+  | agenda
+  | follow
+  /-- The argument is a date as typed (`2026-12-24`, `today`, `+3`, `none`, …). -/
+  | plan (kind : Planning) (date : String)
   | unknown (raw : String)
   deriving Repr, BEq, DecidableEq
 
 namespace Command
 
-/-- The argument after `keyword ` (matched case-insensitively), in its original casing. -/
-private def argument? (raw lower keyword : String) : Option String :=
-  let pre := keyword ++ " "
-  if lower.startsWith pre then some (String.ofList (raw.toList.drop pre.length)) else none
+private def optional (arg : String) : Option String :=
+  if arg.isEmpty then none else some arg
 
-/-- Pure parser from command text to a `Command`. Accepts Helix and Emacs spellings. -/
+/-- Pure parser from command text to a `Command`: the first word (matched
+case-insensitively) selects the command, the rest is its argument in original casing.
+Accepts Helix and Emacs spellings. -/
 def parse (input : String) : Command :=
-  let raw := input.trimAscii.toString
-  let lower := raw.toLower
-  match lower with
+  let raw := Text.trim input
+  let chars := raw.toList
+  let word := (String.ofList (chars.takeWhile (· != ' '))).toLower
+  let arg := Text.trim (String.ofList (chars.dropWhile (· != ' ')))
+  match word with
   | "" => .cancel
-  | "q" | "q!" | "quit" | "wq" | "exit" | "save-buffers-kill-terminal" => .quit
-  | "helix" | "hx" | "helix-mode" | "keymap helix" | "keymap hx" | "keymap-helix" =>
-    .useKeymap .helix
-  | "emacs" | "em" | "emacs-mode" | "keymap emacs" | "keymap em" | "keymap-emacs" =>
-    .useKeymap .emacs
-  | "toggle-keymap" | "keymap" => .toggleKeymap
+  | "q" | "quit" | "exit" | "save-buffers-kill-terminal" => .quit
+  | "q!" | "quit!" => .forceQuit
+  | "w" | "write" | "save" | "save-buffer" => .write
+  | "wa" | "write-all" | "save-all" | "save-some-buffers" => .writeAll
+  | "wq" | "x" | "wqa" | "xa" => .writeQuit
+  | "reload" | "revert" | "revert-buffer" => .reload
+  | "helix" | "hx" | "helix-mode" | "keymap-helix" => .useKeymap .helix
+  | "emacs" | "em" | "emacs-mode" | "keymap-emacs" => .useKeymap .emacs
+  | "keymap" | "toggle-keymap" => ((Keymap.parse? arg).map useKeymap).getD .toggleKeymap
   | "help" | "?" => .help
-  | "clear-done" | "prune" => .clearDone
   | "undo" => .undo
   | "redo" => .redo
-  | "toggle" | "toggle-task" | "org-todo" => .toggle
-  | "delete" | "del" | "kill-task" | "kill-line" => .delete
+  | "todo" | "toggle" | "org-todo" => .cycle
+  | "delete" | "del" | "kill" | "kill-line" => .delete
   | "yank" | "paste" => .paste
-  | "add" | "add-task" | "open-line" => .add none
-  | "edit" | "edit-task" => .edit
-  | _ =>
-    match (argument? raw lower "add-task").orElse fun _ => argument? raw lower "add" with
-    | some title => .add (TaskTitle.parse? title)
-    | none => .unknown raw
+  | "edit" => .edit
+  | "indent" | "demote" => .indent
+  | "outdent" | "promote" => .outdent
+  | "fold" | "org-cycle" => .fold
+  | "add" | "new" | "open-line" => .add (optional arg)
+  | "today" | "journal" => .today
+  | "next" | "tomorrow" => .journalStep true
+  | "prev" | "previous" | "yesterday" => .journalStep false
+  | "back" => .back
+  | "page" | "open" | "goto" | "e" | "find-file" => .page (optional arg)
+  | "pages" | "ls" | "buffers" | "list-buffers" => .page none
+  | "search" | "grep" | "find" | "s" | "isearch" => .search arg
+  | "backlinks" | "refs" => .backlinks
+  | "agenda" | "todos" | "org-agenda" => .agenda
+  | "follow" | "org-open-at-point" => .follow
+  | "schedule" | "sched" | "org-schedule" => .plan .scheduled arg
+  | "deadline" | "org-deadline" => .plan .deadline arg
+  | _ => .unknown raw
 
 end Command
 

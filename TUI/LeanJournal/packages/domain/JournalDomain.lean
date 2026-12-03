@@ -1,3 +1,4 @@
--- Root of the `JournalDomain` library: the pure domain model.
--- `TaskList` (aggregate) transitively brings in `TaskItem` (entity) and `TaskTitle` (value object).
-import JournalDomain.TaskList
+-- Root of the `JournalDomain` library: pure domain model with no dependencies.
+import JournalDomain.Link
+import JournalDomain.Org
+import JournalDomain.PageId

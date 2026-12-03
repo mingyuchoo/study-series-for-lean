@@ -37,3 +37,7 @@ Desktop.ini
 *.log
 core
 core.*
+
+# Graph data written when the app is run from the project root
+/journals/
+/pages/

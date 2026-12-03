@@ -1,40 +1,128 @@
 import Tests.Harness
 
-/-! Domain layer: value objects, the task entity and the checklist aggregate. -/
+/-! Domain layer: dates, blocks, the page outline, Org text and page identities. -/
 
 namespace Tests.DomainSpec
 
 open JournalDomain
 
-/-- Compile-time proof: toggling a status twice is the identity. -/
-example (s : TaskStatus) : s.toggle.toggle = s :=
-  TaskStatus.toggle_toggle s
+/-- Compile-time proof: a plain block returns to plain after four presses of the cycle key. -/
+example : Marker.cycle (Marker.cycle (Marker.cycle (Marker.cycle none))) = none :=
+  Marker.cycle_returns
 
-private def sample : TaskList :=
-  TaskList.ofTitles [("alpha", .todo), ("  ", .todo), ("beta", .done), ("gamma", .todo)]
+private def page : Page :=
+  Org.parse journalText
 
-private def titles (l : TaskList) : List String :=
-  l.items.toList.map fun item => item.title.text
+private def heads (p : Page) : List String :=
+  p.blocks.toList.map Block.headText
+
+private def levelsOf (p : Page) : List Nat :=
+  p.blocks.toList.map (·.level)
+
+private def logseqText : String :=
+  "#+TITLE: Sample\n\n* TODO task :tag:\nSCHEDULED: <2026-12-05 Sat>\n:PROPERTIES:\n:id: 6571-ab\n:END:\n** child with *bold* text\n#+BEGIN_SRC lean\n* not a heading? yes it is\n#+END_SRC\n*** deep\n\n* \n*\n"
+
+private def dateSuite : List (IO Bool) :=
+  [assertEq "Date.make? rejects Feb 30" (Date.make? 2026 2 30) none,
+    assertEq "Date.next crosses a month" (Date.next ⟨2026, 11, 30⟩) ⟨2026, 12, 1⟩,
+    assertEq "Date.next crosses a year" (Date.next ⟨2026, 12, 31⟩) ⟨2027, 1, 1⟩,
+    assertEq "Date.prev crosses into a leap February" (Date.prev ⟨2028, 3, 1⟩) ⟨2028, 2, 29⟩,
+    assertEq "Date.prev crosses a year" (Date.prev ⟨2026, 1, 1⟩) ⟨2025, 12, 31⟩,
+    assertEq "Date.weekdayName" today.weekdayName "Thu",
+    assertEq "Date.fileStem follows Logseq" today.fileStem "2026_12_03",
+    assertEq "Date.title follows Logseq" today.title "Dec 3rd, 2026",
+    assertEq "Date.title ordinal 11th" (Date.title ⟨2026, 1, 11⟩) "Jan 11th, 2026",
+    assertEq "Date.ofTitle? reads a title back" (Date.ofTitle? "Dec 3rd, 2026") (some today),
+    assertEq "Date.ofFileStem? reads a file stem" (Date.ofFileStem? "2026_12_03") (some today),
+    assertEq "Date.stamp is an Org timestamp" today.stamp "<2026-12-03 Thu>",
+    assertEq "Date.resolve? +N days" (Date.resolve? today "+29") (some ⟨2027, 1, 1⟩),
+    assertEq "Date.resolve? tomorrow" (Date.resolve? today "Tomorrow") (some ⟨2026, 12, 4⟩),
+    assertEq "Date.resolve? rejects nonsense" (Date.resolve? today "someday") none]
+
+private def orgSuite : List (IO Bool) :=
+  let folded := page.modify 1 (·.setCollapsed true)
+  let scheduled := ({ title := "x" } : Block).plan .scheduled (some today)
+  let both := scheduled.plan .deadline (some today.next)
+  [assertEq "Org.parse reads headings" (heads page)
+      ["TODO buy milk [[Groceries]]", "Study Lean #lean", "DONE first proof", "notes", "last"],
+    assertEq "Org.parse reads levels" (levelsOf page) [1, 1, 2, 2, 1],
+    assertEq "Org.parse splits the workflow keyword" ((page.get? 0).bind (·.marker)) (some .todo),
+    assertEq "Org.parse keeps body lines" ((page.get? 3).map (·.body)) (some ["body line"]),
+    assertEq "Org round trip is byte-identical" (Org.render page) journalText,
+    assertEq "Org round trip keeps drawers, source blocks and blank lines"
+      (Org.render (Org.parse logseqText)) (logseqText.replace "* \n" "*\n"),
+    assertEq "Org.parse keeps the preamble" (Org.parse logseqText).preamble ["#+TITLE: Sample", ""],
+    assertEq "Org.parse of an empty file" (Org.parse "") {},
+    assertEq "Org.render of an empty page" (Org.render {}) "",
+    assertEq "Org.parse normalises CRLF" (heads (Org.parse "* a\r\n* b\r\n")) ["a", "b"],
+    assertTrue "bold text at line start is not a heading" (Org.parseHeading? "*bold* text").isNone,
+    assertEq "keyword needs a following space" ((Org.parseHeading? "* TODOLIST").bind (·.marker))
+      none,
+    assertEq "Block.withHead reads a typed keyword"
+      ((({} : Block).withHead "DOING write tests").marker) (some .doing),
+    assertEq "Link.refs finds links and tags"
+      (Link.refs "see [[Page One]] and [[Other][label]] #tag, not [#A] or [[https://x.y]]")
+      ["Page One", "Other", "tag"],
+    assertEq "Link.refs ignores duplicates by case" (Link.refs "[[Lean]] #lean") ["Lean"],
+    assertEq "Block.plan adds a planning line" scheduled.body ["SCHEDULED: <2026-12-03 Thu>"],
+    assertEq "Block.planned? reads it back" (scheduled.planned? .scheduled) (some today),
+    assertEq "Block.plan replaces an existing stamp"
+      ((scheduled.plan .scheduled (some today.next)).body) ["SCHEDULED: <2026-12-04 Fri>"],
+    assertEq "Block.plan keeps the other kind" ((both.plan .scheduled none).planned? .deadline)
+      (some today.next),
+    assertEq "Block.plan removes the line" ((scheduled.plan .scheduled none).body) [],
+    assertEq "setCollapsed writes a Logseq property" ((folded.get? 1).map (·.body))
+      (some [":PROPERTIES:", ":collapsed: true", ":END:"]),
+    assertEq "unfolding removes the drawer again"
+      (Org.render (folded.modify 1 (·.setCollapsed false))) journalText,
+    assertEq "displayBody hides drawers" (((Org.parse logseqText).get? 0).map Block.displayBody)
+      (some ["SCHEDULED: <2026-12-05 Sat>"])]
+
+private def outlineSuite : List (IO Bool) :=
+  let folded := page.modify 1 (·.setCollapsed true)
+  [assertEq "subtreeEnd spans the children" (page.subtreeEnd 1) 4,
+    assertEq "subtreeEnd of a leaf" (page.subtreeEnd 4) 5,
+    assertTrue "hasChildren" (page.hasChildren 1 && !page.hasChildren 0),
+    assertEq "visible shows everything when unfolded" page.visible #[0, 1, 2, 3, 4],
+    assertEq "visible hides folded children" folded.visible #[0, 1, 4],
+    assertEq "indent shifts the whole subtree" ((page.indent 1).map levelsOf)
+      (some [1, 2, 3, 3, 1]),
+    assertTrue "indent needs a previous sibling" (page.indent 0).isNone,
+    assertTrue "indent refuses a first child" (page.indent 2).isNone,
+    assertEq "indent unfolds the new parent"
+      (((folded.indent 4).bind (·.get? 1)).map Block.collapsed) (some false),
+    assertEq "outdent" ((page.outdent 3).map levelsOf) (some [1, 1, 2, 1, 1]),
+    assertTrue "outdent refuses the top level" (page.outdent 0).isNone,
+    assertEq "moveDown swaps subtrees" ((page.moveDown 0).map fun (p, idx) => (heads p, idx))
+      (some
+        (["Study Lean #lean", "DONE first proof", "notes", "TODO buy milk [[Groceries]]", "last"],
+          3)),
+    assertEq "moveUp swaps subtrees" ((page.moveUp 4).map fun (p, idx) => (levelsOf p, idx))
+      (some ([1, 1, 1, 2, 2], 1)),
+    assertTrue "moveUp stays inside the parent" (page.moveUp 2).isNone,
+    assertTrue "moveDown refuses the last sibling" (page.moveDown 3).isNone,
+    assertEq "remove takes the subtree"
+      ((page.remove 1).map fun (cut, rest) => (cut.size, heads rest))
+      (some (3, ["TODO buy milk [[Groceries]]", "last"])),
+    assertEq "insertNear re-levels pasted blocks"
+      (levelsOf (page.insertNear true 2 (page.subtree 1)).1) [1, 1, 2, 2, 3, 3, 2, 1],
+    assertEq "insertNear on an empty page"
+      (levelsOf (({} : Page).insertNear true 0 #[{ level := 3 }]).1) [1],
+    assertEq "openCount" page.openCount 1]
+
+private def pageIdSuite : List (IO Bool) :=
+  [assertEq "journal path" (PageId.journal today).path "journals/2026_12_03.org",
+    assertEq "page path encodes namespaces" (PageId.named "Lean/Tactics").path
+      "pages/Lean___Tactics.org",
+    assertEq "ofPath? journal" (PageId.ofPath? "journals/2026_12_03.org") (some (.journal today)),
+    assertEq "ofPath? page" (PageId.ofPath? "pages/Lean___Tactics.org")
+      (some (.named "Lean/Tactics")),
+    assertEq "ofPath? ignores other files" (PageId.ofPath? "pages/notes.md") none,
+    assertEq "ofTitle recognises journal titles" (PageId.ofTitle "Dec 3rd, 2026") (.journal today),
+    assertEq "ofTitle recognises ISO dates" (PageId.ofTitle "2026-12-03") (.journal today),
+    assertTrue "page names compare case-insensitively" ((PageId.named "lean").same (.named "Lean"))]
 
 def suite : List (IO Bool) :=
-  [assertEq "TaskTitle.parse? trims whitespace" ((TaskTitle.parse? "  buy milk ").map (·.text))
-      (some "buy milk"),
-    assertTrue "TaskTitle.parse? rejects blank input" (TaskTitle.parse? "   ").isNone,
-    assertEq "TaskList.ofTitles drops blank titles" (titles sample) ["alpha", "beta", "gamma"],
-    assertEq "TaskList.doneCount" sample.doneCount 1,
-    assertEq "TaskList.toggleAt completes a task"
-      ((sample.toggleAt 0).map fun (_, l) => l.doneCount) (some 2),
-    assertTrue "TaskList.toggleAt rejects a bad index" (sample.toggleAt 3).isNone,
-    assertEq "TaskList.removeAt returns the removed task"
-      ((sample.removeAt 1).map fun (item, l) => (item.title.text, titles l))
-      (some ("beta", ["alpha", "gamma"])),
-    assertEq "TaskList.insertAt clamps past the end"
-      (titles (sample.insertAt 99 { title := (TaskTitle.parse? "omega").get! }))
-      ["alpha", "beta", "gamma", "omega"],
-    assertEq "TaskList.swapWithNext reorders neighbours"
-      ((sample.swapWithNext 0).map fun (_, _, l) => titles l) (some ["beta", "alpha", "gamma"]),
-    assertTrue "TaskList.swapWithNext rejects the last task" (sample.swapWithNext 2).isNone,
-    assertEq "TaskList.clearDone reports the removed count"
-      ((fun (n, l) => (n, titles l)) sample.clearDone) (1, ["alpha", "gamma"])]
+  dateSuite ++ orgSuite ++ outlineSuite ++ pageIdSuite
 
 end Tests.DomainSpec

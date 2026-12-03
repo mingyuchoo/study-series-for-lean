@@ -14,131 +14,230 @@ private def borderStyle : Style :=
 private def mutedStyle : Style :=
   { fg := some .brightBlack }
 
+private def editStyle : Style :=
+  { fg := some .yellow, bold := true }
+
 private def border (text : String) : Span :=
   { text := text, style := borderStyle }
 
+/-- One row inside the box: styled spans clipped and padded to the inner width. -/
+private def boxLine (innerWidth : Nat) (spans : List Span) (pad : Style := {}) : Line :=
+  [border "│"] ++ fitSpans spans innerWidth pad ++ [border "│"]
+
 private def boxRow (innerWidth : Nat) (content : String) (style : Style := {}) : Line :=
-  [border "│", { text := fitWidth content innerWidth, style := style }, border "│"]
+  boxLine innerWidth [{ text := content, style := style }] style
 
 private def separator (innerWidth : Nat) : Line :=
   [border ("├" ++ repeatStr "─" innerWidth ++ "┤")]
 
-private def modeBadge : Dialogue → String
-  | .helix (.normal .idle) => "NOR"
-  | .helix (.normal .goto) => "GOTO (g-)"
-  | .helix (.normal .space) => "SPACE"
-  | .helix (.prompt { purpose := .command, .. }) => "CMD (:)"
-  | .helix (.prompt { purpose := .task _, .. }) => "INS"
-  | .emacs (.list .idle) => "LIST"
-  | .emacs (.list .ctrlX) => "C-x-"
-  | .emacs (.list .ctrlC) => "C-c-"
-  | .emacs (.list .esc) => "ESC-"
-  | .emacs (.minibuffer { purpose := .command, .. } _) => "M-x"
-  | .emacs (.minibuffer { purpose := .task _, .. } true) => "MINIBUF (ESC-)"
-  | .emacs (.minibuffer { purpose := .task _, .. } false) => "MINIBUF"
-  | .helix .help | .emacs .help => "HELP"
+private def modeBadge (s : Session) : String :=
+  match s.lens, s.dialogue with
+  | _, .helix .help | _, .emacs .help => "HELP"
+  | _, .helix (.prompt { purpose := .command, .. }) => "CMD (:)"
+  | _, .helix (.prompt { purpose := .block _ _, .. }) => "INS"
+  | _, .emacs (.minibuffer { purpose := .command, .. } _) => "M-x"
+  | _, .emacs (.minibuffer { purpose := .block _ _, .. } true) => "EDIT (ESC-)"
+  | _, .emacs (.minibuffer { purpose := .block _ _, .. } false) => "EDIT"
+  | _, .helix (.normal .goto) => "GOTO (g-)"
+  | _, .helix (.normal .space) => "SPACE"
+  | _, .emacs (.list .ctrlX) => "C-x-"
+  | _, .emacs (.list .ctrlC) => "C-c-"
+  | _, .emacs (.list .esc) => "ESC-"
+  | .results _, _ => "RESULTS"
+  | .outline, .helix (.normal .idle) => "NOR"
+  | .outline, .emacs (.list .idle) => "OUTLINE"
 
-private def promptText (keymap : Keymap) (prompt : Prompt) : String :=
-  let label :=
-    match prompt.purpose, keymap with
-    | .command, .helix => " :"
-    | .command, .emacs => " M-x "
-    | .task (.editAt _), _ => " Edit task: "
-    | .task _, _ => " New task: "
-  let cursorGlyph := if prompt.draft.after.isEmpty then "_" else "|"
-  label ++ String.ofList prompt.draft.before ++ cursorGlyph ++ String.ofList prompt.draft.after
-
-private def promptStyle : PromptPurpose → Style
-  | .command => { fg := some .magenta, bold := true }
-  | .task _ => { fg := some .yellow, bold := true }
+/-- The draft with its cursor shown in reverse video. When the text before the cursor
+does not fit into `avail` cells, its beginning is cut so that the cursor stays in view. -/
+private def draftSpans (draft : LineBuffer) (avail : Nat) (style : Style) : List Span :=
+  let before :=
+    if displayWidth (String.ofList draft.before) + 2 ≤ avail then draft.before
+    else '…' :: takeWidthEnd draft.before (avail - 3)
+  let (cursor, after) :=
+    match draft.after with
+    | [] => (" ", [])
+    | c :: rest => (String.singleton c, rest)
+  [{ text := sanitize (String.ofList before), style := style },
+    { text := sanitize cursor, style := { style with reverse := true } },
+    { text := sanitize (String.ofList after), style := style }]
 
 private def helpLinesFor : Keymap → Array String
   | .helix =>
-    #["  Helix Editor Keybindings (Tab to view/switch to Emacs)",
-      "  ──────────────────────────────────────────────────────────────",
-      "  j / k / ↑ / ↓         Move selection down / up",
-      "  gg / ge / gt / gb     Goto first / last / top / bottom visible",
-      "  C-d / C-u / C-f / C-b Half-page / full-page scroll",
-      "  Enter / x / t         Toggle task done [x]",
-      "  o / O                 Insert new task below / above",
-      "  a / i / c             Edit task (append / insert / change)",
-      "  d / Alt+d             Delete & yank / delete without yank",
-      "  y / p / P             Yank / paste after / paste before",
-      "  u / U                 Undo / Redo", "  Alt+k / Alt+j         Move task up / down",
-      "  Space                 Space menu (SPC/c:Toggle a:Add k:Keymap q:Quit)",
-      "  :                     Command (:q, :keymap emacs, :add <txt>, :clear-done)",
-      "  Insert mode           ←/→ C-a/e C-w(word) C-u/k(line) C-r(paste) Esc"]
+    #["  Helix keymap (Tab: show the Emacs keymap)",
+      "  ──────────────────────────────────────────────────────────────────────",
+      "  j/k ↑/↓  gg/ge  C-d/C-u   Move / first / last block / half page",
+      "  o / O    a / i / c        New block below / above; edit (append/insert/change)",
+      "  while editing             Enter: save & next  Esc: done  C-c: cancel  Tab: indent",
+      "  Tab or >   S-Tab or <     Indent / outdent the subtree        z: fold",
+      "  x or t                    Cycle TODO → DOING → DONE → none",
+      "  d / Alt+d   y   p / P     Delete (yank) / delete; yank; paste below / above",
+      "  Alt+k / Alt+j   u / U     Move subtree up / down; undo / redo",
+      "  Enter or gd     C-o       Follow [[link]] or #tag; go back",
+      "  [ / ]    gt     gp        Previous / next day; today; open page by name",
+      "  / or SPC f   gr or SPC b  Search the graph; backlinks to this page",
+      "  SPC a    SPC p            Agenda (open tasks); page index",
+      "  SPC s / SPC d             SCHEDULED / DEADLINE (2026-12-24, today, +3, none)",
+      "  :w :wa :wq :q :q!         Save page / all; save & quit; quit; discard & quit",
+      "  :page <name>  :reload     Open or create a page; re-read files from disk",
+      "  SPC k  :keymap emacs      Switch keymap"]
   | .emacs =>
-    #["  Emacs Keybindings (Tab to view/switch to Helix)",
-      "  ──────────────────────────────────────────────────────────────",
-      "  C-n / C-p / ↓ / ↑     Next / previous task",
-      "  M-< / M->             Beginning / end of list (or ESC < / ESC >)",
-      "  C-v / M-v             Page down / page up",
-      "  C-c C-t / Enter / Spc Toggle task done (org-todo)",
-      "  C-o / C-c C-a         Open / add new task", "  C-c C-e / M-e         Edit selected task",
-      "  C-k / M-w / C-y       Kill task / copy to kill-ring / yank",
-      "  C-/ / C-x u           Undo", "  M-p / M-n / Alt+↑/↓   Move task up / down",
-      "  M-x (or ESC x)        Minibuffer (helix-mode, add-task, clear-done, quit)",
-      "  C-x C-c               Quit (save-buffers-kill-terminal)",
-      "  C-c m / Tab           Switch keymap (Emacs ↔ Helix)",
-      "  Minibuffer            C-a/e C-b/f M-b/f C-d C-k/u/w M-d C-y C-g(cancel)"]
+    #["  Emacs keymap (Tab: show the Helix keymap)",
+      "  ──────────────────────────────────────────────────────────────────────",
+      "  C-n/C-p ↑/↓  M-</M->  C-v/M-v  Move / first / last block / page",
+      "  C-o / C-c C-a   C-c C-e   New block above / below; edit block",
+      "  while editing             Enter: save & next  ESC ESC: done  C-g: cancel  Tab: indent",
+      "  M-→ / M-←   Tab           Indent / outdent the subtree; fold (org-cycle)",
+      "  C-c C-t or Space          Cycle TODO → DOING → DONE → none (org-todo)",
+      "  C-k   M-w   C-y           Kill subtree; copy; yank below",
+      "  M-p / M-n   C-/ or C-x u  Move subtree up / down; undo  (M-x redo)",
+      "  Enter or C-c C-o   M-,    Follow [[link]] or #tag; go back",
+      "  C-c C-p / C-c C-n  C-c j  Previous / next day; today",
+      "  C-s   C-c b   C-c a       Search the graph; backlinks; agenda",
+      "  C-x C-f   C-x b           Open page by name; page index",
+      "  C-c C-s / C-c C-d         SCHEDULED / DEADLINE (2026-12-24, today, +3, none)",
+      "  C-x C-s   C-x s           Save page; save all pages",
+      "  C-x C-c   M-x quit!       Quit; discard changes and quit   (M-x reload)",
+      "  C-c m  M-x helix-mode     Switch keymap"]
 
 private def emptyHintFor : Keymap → String
-  | .helix => "  (No tasks yet — press 'o' or 'a' to add one)"
-  | .emacs => "  (No tasks yet — press 'C-o' or 'C-c C-a' to add one)"
+  | .helix => "  (Empty page — press 'o' to write the first block)"
+  | .emacs => "  (Empty page — press 'C-o' to write the first block)"
 
-private def helpBarFor (dialogue : Dialogue) : String :=
-  if dialogue.isHelp then " Esc/C-g/q/?: Close Help  |  Tab: Switch Keymap (Helix ↔ Emacs)"
+private def helpBarFor (s : Session) : String :=
+  if s.dialogue.isHelp then " Esc/C-g/q/?: Close Help  |  Tab: Show the other keymap"
   else
-    match dialogue.prompt?.map Prompt.purpose, dialogue.keymap with
-    | some .command, .helix =>
-      " :q  :keymap emacs|helix  :add <title>  :clear-done  :help  (Enter/Esc)"
-    | some .command, .emacs =>
-      " M-x helix-mode | emacs-mode | add-task | clear-done | help | quit (C-g)"
-    | some (.task _), .helix => " Enter:Save Esc:Cancel ←/→:Move C-w:DelWord C-u/k:Kill C-r:Paste"
-    | some (.task _), .emacs =>
-      " Enter:Save C-g:Cancel C-a/e/b/f:Move M-b/f:Word C-k/u/w:Kill C-y:Yank"
-    | none, .helix => " j/k:Move gg/ge x:Done o/O:Add a/i/c:Edit d/y/p u/U :Cmd ?:Help Tab:Emacs"
-    | none, .emacs => " C-n/p:Move M-</> C-c C-t:Done C-o:Add C-k/y C-/:Undo M-x C-h C-x C-c Tab"
+    match s.dialogue.prompt?.map Prompt.isInline, s.dialogue.keymap, s.lens with
+    | some false, .helix, _ =>
+      " :w  :wq  :q  :page <name>  :search <text>  :agenda  :help  (Enter/Esc)"
+    | some false, .emacs, _ =>
+      " M-x save | quit | page <name> | search <text> | agenda | help (C-g)"
+    | some true, .helix, _ =>
+      " Enter:Save+Next Esc:Done C-c:Cancel Tab/S-Tab:Indent C-w/C-u/C-k:Kill"
+    | some true, .emacs, _ =>
+      " Enter:Save+Next ESC ESC:Done C-g:Cancel Tab:Indent C-k/C-y:Kill/Yank"
+    | none, _, .results _ => " ↑/↓ j/k C-n/C-p: Move   Enter: Open   q/Esc/C-g: Close"
+    | none, .helix, .outline =>
+      " j/k o:New a:Edit x:TODO Tab:Indent z:Fold /:Search [ ]:Day :w Save ?:Help"
+    | none, .emacs, .outline =>
+      " C-n/p C-o:New C-c C-e:Edit C-c C-t:TODO C-s:Search C-x C-s:Save C-h:Help"
 
-private def taskRow (innerWidth : Nat) (item : TaskItem) (selected : Bool) : Line :=
-  let pointer := if selected then "▸ " else "  "
-  let check := if item.isDone then "[x] " else "[ ] "
-  let style : Style :=
-    if selected then { fg := some .cyan, bold := true, reverse := true }
-    else if item.isDone then { fg := some .green, dim := true } else { fg := some .white }
-  boxRow innerWidth (" " ++ pointer ++ check ++ item.title.text) style
+private def markerStyle : Marker → Style
+  | .todo | .later => { fg := some .yellow, bold := true }
+  | .doing | .now => { fg := some .magenta, bold := true }
+  | .waiting => { fg := some .blue, bold := true }
+  | .done => { fg := some .green, dim := true }
+  | .canceled => { fg := some .brightBlack }
+
+/-- Heading text with page references picked out in colour. -/
+private def titleSpans (text : String) (base : Style) : List Span :=
+  (Link.segments text).map fun segment =>
+    match segment with
+    | .plain run => { text := sanitize run, style := base }
+    | .ref run _ => { text := sanitize run, style := { base with fg := some .cyan } }
+
+/-- A row of the main area before it is boxed: its spans and the style of its padding. -/
+private abbrev Row :=
+  List Span × Style
+
+private def highlight (row : Row) : Row :=
+  (row.1.map fun span => { span with style := { span.style with reverse := true } },
+    { reverse := true })
+
+/-- Rows for one block: the heading (or the draft, while it is being edited) followed by
+its visible body lines. -/
+private def blockRows (page : Page) (idx : Nat) (block : Block) (selected : Bool)
+    (editing : Option Prompt) (innerWidth : Nat) : List Row :=
+  let indent := repeatStr "  " (block.level - 1)
+  let bullet := if page.hasChildren idx then (if block.collapsed then "▸ " else "▾ ") else "• "
+  let lead : Span := { text := " " ++ indent ++ bullet, style := mutedStyle }
+  let done := block.marker == some .done || block.marker == some .canceled
+  let titleStyle : Style := if done then { fg := some .green, dim := true } else {}
+  let head : Row :=
+    match selected, editing with
+    | true, some prompt =>
+      (lead :: draftSpans prompt.draft (innerWidth - displayWidth lead.text) editStyle, {})
+    | _, _ =>
+      let marker : List Span :=
+        match block.marker with
+        | some m => [{ text := m.label ++ " ", style := markerStyle m }]
+        | none => []
+      let row : Row := (lead :: marker ++ titleSpans block.title titleStyle, {})
+      if selected then highlight row else row
+  let body : List Row :=
+    block.displayBody.map fun line =>
+      ([{ text := " " ++ indent ++ "  " ++ sanitize (Text.trim line), style := mutedStyle }], {})
+  head :: body
+
+/-- Pick the `slots` rows to show so that the rows in `[focusStart, focusEnd)` are in view. -/
+private def window (rows : Array Row) (focusStart focusEnd slots : Nat) : Array Row :=
+  let start := min focusStart (if focusEnd > slots then focusEnd - slots else 0)
+  rows.extract start (start + slots)
+
+private def outlineRows (s : Session) (innerWidth slots : Nat) : Array Row :=
+  Id.run do
+    let page := s.board.page
+    let editing := s.dialogue.prompt?.filter Prompt.isInline
+    let mut rows : Array Row := #[]
+    let mut focusStart := 0
+    let mut focusEnd := 0
+    for idx in page.visible do
+      if let some block := page.get? idx then
+        let selected := idx == s.board.selected
+        if selected then
+          focusStart := rows.size
+        rows := rows ++ (blockRows page idx block selected editing innerWidth).toArray
+        if selected then
+          focusEnd := rows.size
+    return window rows focusStart focusEnd slots
+
+private def resultRows (results : Results) (slots : Nat) : Array Row :=
+  let header : Row :=
+    ([{ text := s!"  {results.title} ({results.hits.size})", style := editStyle }], {})
+  let hits : Array Row :=
+    results.hits.mapIdx fun idx hit =>
+      let row : Row := ([{ text := "  " ++ sanitize hit.text }], {})
+      if idx == results.selected then highlight row else row
+  window (#[header] ++ hits) (results.selected + 1) (results.selected + 2) slots
 
 /-- The rows between the summary bar and the prompt/status area. -/
 private def bodyLines (s : Session) (innerWidth slots : Nat) : Array Line :=
-  Id.run do
-    let mut lines : Array Line := #[]
+  let rows : Array Row :=
     if s.dialogue.isHelp then
-      let helpContent := helpLinesFor s.keymap
-      for offset in [0:slots] do
-        if h : offset < helpContent.size then
-          let style : Style :=
-            if offset == 0 then { fg := some .yellow, bold := true }
-            else if offset == 1 then borderStyle else { fg := some .white }
-          lines := lines.push (boxRow innerWidth helpContent[offset] style)
-        else
-          lines := lines.push (boxRow innerWidth "")
-    else if s.board.tasks.isEmpty then
-      for offset in [0:slots] do
-        if offset == 0 then
-          lines := lines.push (boxRow innerWidth (emptyHintFor s.keymap) mutedStyle)
-        else
-          lines := lines.push (boxRow innerWidth "")
+      (helpLinesFor s.keymap).mapIdx fun idx text =>
+        let style : Style :=
+          if idx == 0 then editStyle else if idx == 1 then borderStyle else { fg := some .white }
+        ([{ text := text, style := style }], {})
     else
-      let startIdx := s.board.windowStart slots
-      for offset in [0:slots] do
-        let idx := startIdx + offset
-        match s.board.tasks.get? idx with
-        | some item =>
-          lines := lines.push (taskRow innerWidth item (idx == s.board.selected))
-        | none =>
-          lines := lines.push (boxRow innerWidth "")
-    return lines
+      match s.lens with
+      | .results results => resultRows results slots
+      | .outline =>
+        if s.board.page.blocks.isEmpty then
+          #[([{ text := emptyHintFor s.keymap, style := mutedStyle }], {})]
+        else outlineRows s innerWidth slots
+  (Array.range slots).map fun offset =>
+    match rows[offset]? with
+    | some (spans, pad) => boxLine innerWidth spans pad
+    | none => boxRow innerWidth ""
+
+private def summary (s : Session) : String :=
+  let doc := s.document
+  let name :=
+    match s.current with
+    | .journal date => s!"Journal: {date.title} ({date.weekdayName})"
+    | .named name => s!"Page: {name}"
+  let modified := if doc.dirty then " [+]" else ""
+  let unsaved := s.dirtyDocs.size
+  let pending := if unsaved > 0 then s!", {unsaved} unsaved" else ""
+  s!" {name}{modified}  |  {doc.page.size} blocks, {doc.page.openCount} open{pending}  |  {s.keymap.label} · {modeBadge s}"
+
+private def commandLine (s : Session) (prompt : Prompt) (innerWidth : Nat) : Line :=
+  let style : Style := { fg := some .magenta, bold := true }
+  let label :=
+    match s.keymap with
+    | .helix => " :"
+    | .emacs => " M-x "
+  boxLine innerWidth
+    ({ text := label, style := style } :: draftSpans prompt.draft (innerWidth - label.length) style)
 
 /-- Lay the session out as styled lines sized to the full terminal `(rows, cols)`. -/
 def lines (s : Session) : Array Line :=
@@ -150,32 +249,30 @@ def lines (s : Session) : Array Line :=
     if cols == 1 then
       return Array.replicate rows [border "│"]
     let innerWidth := cols - 2
-    let prompt? := s.dialogue.prompt?
+    let command? := s.dialogue.prompt?.filter fun prompt => !prompt.isInline
     let mut out : Array Line := #[]
     -- Top border with title
     let topLine : Line :=
       if innerWidth == 0 then [border "┌┐"]
       else
-        let titleText := truncate " LeanJournal · Lean 4 TUI " (innerWidth - 1)
-        let rem := (innerWidth - 1) - titleText.length
+        let graph := if s.graph.isEmpty then "" else s!"· {sanitize s.graph} "
+        let titleText := truncate s!" LeanJournal {graph}" (innerWidth - 1)
+        let rem := (innerWidth - 1) - displayWidth titleText
         [border "┌─", { text := titleText, style := { fg := some .brightWhite, bold := true } },
           border (repeatStr "─" rem ++ "┐")]
     out := out.push topLine
-    -- Summary bar
-    let summary :=
-      s!" Tasks: {s.board.tasks.doneCount}/{s.board.tasks.size} done  |  Keymap: {s.keymap.label}  |  Mode: {modeBadge s.dialogue}  |  {cols}x{rows}"
-    out := out.push (boxRow innerWidth summary mutedStyle)
+    out := out.push (boxRow innerWidth (summary s) mutedStyle)
     out := out.push (separator innerWidth)
-    -- Main body: either the help overlay or the visible task window
-    out := out ++ bodyLines s innerWidth (s.viewport.taskSlots prompt?.isSome)
-    -- Prompt area while adding/editing a task or typing a command
-    if let some prompt := prompt? then
+    -- Main body: the help overlay, a result list, or the visible part of the outline
+    out := out ++ bodyLines s innerWidth (s.viewport.bodySlots command?.isSome)
+    -- Command line while typing a `:` / `M-x` command
+    if let some prompt := command? then
       out := out.push (separator innerWidth)
-      out := out.push (boxRow innerWidth (promptText s.keymap prompt) (promptStyle prompt.purpose))
+      out := out.push (commandLine s prompt innerWidth)
     -- Status line, help bar, bottom border
     out := out.push (separator innerWidth)
-    out := out.push (boxRow innerWidth s!" Status: {s.status}" { fg := some .green })
-    out := out.push (boxRow innerWidth (helpBarFor s.dialogue) mutedStyle)
+    out := out.push (boxRow innerWidth s!" Status: {sanitize s.status}" { fg := some .green })
+    out := out.push (boxRow innerWidth (helpBarFor s) mutedStyle)
     out := out.push [border ("└" ++ repeatStr "─" innerWidth ++ "┘")]
     if out.size > rows then
       if rows == 1 then
