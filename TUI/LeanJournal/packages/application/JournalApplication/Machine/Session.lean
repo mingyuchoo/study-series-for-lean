@@ -48,13 +48,15 @@ structure Session where
   feed : Bool := true
   /-- Entropy for new block ids; replaced each time one is made. -/
   seed : Nat := 0
-  /-- Quit as soon as the pending writes have succeeded. -/
-  closing : Bool := false
   deriving Repr, BEq
 
-/-- Top-level state machine: the application is either running a session or has halted. -/
+/-- Top-level state machine: the application runs a session, is closing it down, or has
+halted. -/
 inductive AppState where
   | running (session : Session)
+  /-- Save-and-quit is under way: halts once the pending writes have all succeeded, and
+  goes back to `running` if one fails. -/
+  | closing (session : Session)
   | halted
   deriving Repr, BEq
 
@@ -213,31 +215,52 @@ def compose (s : Session) (prompt : Prompt) (interaction : TextComposition → T
     killRing := after.killRing
     dialogue := .prompting s.keymap { prompt with draft := after.draft } }
 
+/-- Like `compose`, for an interaction that can refuse (leaving the session as it is). -/
+def compose? (s : Session) (prompt : Prompt)
+    (interaction : TextComposition → Option TextComposition) : Option Session :=
+  (interaction { draft := prompt.draft, killRing := s.killRing }).map fun after =>
+    s.compose prompt fun _ => after
+
 end Session
 
 namespace AppState
 
 def Valid : AppState → Prop
-  | .running session => session.Valid
+  | .running session | .closing session => session.Valid
   | .halted => True
 
 def normalize : AppState → AppState
   | .running session => .running session.normalize
+  | .closing session => .closing session.normalize
   | .halted => .halted
 
 theorem normalize_valid (a : AppState) : a.normalize.Valid := by
   cases a with
   | running session => exact Session.normalize_valid session
+  | closing session => exact Session.normalize_valid session
   | halted => trivial
 
 def isHalted : AppState → Bool
   | .halted => true
-  | .running _ => false
+  | .running _ | .closing _ => false
 
 /-- The live session, if the application has not halted. -/
 def session? : AppState → Option Session
-  | .running session => some session
+  | .running session | .closing session => some session
   | .halted => none
+
+/-- Apply `f` to the live session, staying in the same state. -/
+def mapSession (f : Session → Session) : AppState → AppState
+  | .running session => .running (f session)
+  | .closing session => .closing (f session)
+  | .halted => .halted
+
+/-- Take the next effect out of the outbox, for the shell to perform. -/
+def dequeue? (a : AppState) : Option (Effect × AppState) :=
+  a.session?.bind fun session =>
+    match session.outbox with
+    | [] => none
+    | effect :: rest => some (effect, a.mapSession fun s => { s with outbox := rest })
 
 end AppState
 

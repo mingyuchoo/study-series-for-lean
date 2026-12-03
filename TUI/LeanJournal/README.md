@@ -184,19 +184,20 @@ lake exe leanjournal --snapshot ~/notes
 
 ## 아키텍처
 
-Lake **워크스페이스(모노레포)** 로 구성된 Clean Architecture입니다. 계층마다 독립된 Lake 패키지이며, 의존성은 항상 안쪽(도메인)을 향합니다. 부수효과(`IO`, FFI)는 가장 바깥 패키지 한 곳에만 존재합니다.
+Lake **워크스페이스(모노레포)** 로 구성된 Clean Architecture입니다. 계층마다 독립된 Lake 패키지이며, 의존성은 항상 안쪽(도메인)을 향합니다. 부수효과(`IO`, FFI)는 가장 바깥 패키지 한 곳에만 존재하고, 그 패키지에는 부수효과 코드만 있습니다.
 
 ```text
 LeanJournal/                      워크스페이스 루트 = 컴포지션 루트
 ├── lakefile.lean                 계층 패키지 require, 실행 파일·테스트 타깃
 ├── Main.lean                     순수 계층과 어댑터를 조립 (effect)
-├── LeanJournal/Cli.lean          CLI 옵션 파싱 (pure)
-├── Tests.lean, Tests/            계층별 스펙 (Domain/Application/Presentation/Infrastructure)
+├── LeanJournal/Cli.lean          CLI 옵션 파싱, 그래프 디렉터리 결정 (pure)
+├── Tests.lean, Tests/            계층별 스펙 (Domain/Application/Presentation/Terminal/Cli)
 └── packages/
     ├── domain/          JournalDomain          pure   의존성 없음
     ├── application/     JournalApplication     pure   → domain
     ├── presentation/    JournalPresentation    pure   → application
-    └── infrastructure/  JournalInfrastructure  effect → application, presentation
+    ├── terminal/        JournalTerminal        pure   → application, presentation
+    └── infrastructure/  JournalInfrastructure  effect → application, presentation, terminal
 ```
 
 | 패키지 | 순수성 | 역할 |
@@ -204,7 +205,8 @@ LeanJournal/                      워크스페이스 루트 = 컴포지션 루�
 | `JournalDomain` | 순수 | 값 객체 `Date`, 엔티티 `Block`/`Marker`, 애그리거트 `Page`(아웃라인 연산), `Org`(파서·직렬화기), `Link`(페이지·블록 참조 추출), `Uuid`(블록 id), `PageId`(페이지 ↔ 파일 경로) |
 | `JournalApplication` | 순수 | 유스케이스. DCI의 Data·Role·Context, ADT 상태 머신과 전이 함수 `step`, 이펙트 요청(`Effect`), 포트(`Ports m`), 포트 위에서 도는 루프 `Program` |
 | `JournalPresentation` | 순수 | 뷰. `Session → Frame` (장치 독립적인 스타일 있는 줄 목록), 전각 문자 폭 계산 |
-| `JournalInfrastructure` | 부수효과 | `native/tty.c` termios FFI, `native/clock.c` 날짜 FFI, 키 바이트·UTF-8 디코더, `Frame → ANSI` 인코더, 그래프 디렉터리 읽기·쓰기, `Ports IO` 구현 |
+| `JournalTerminal` | 순수 | 터미널 와이어 프로토콜. 바이트 → `Key` 디코더(상태 머신 `KeyDecoder.step`, UTF-8 포함), `Frame → ANSI` 인코더 |
+| `JournalInfrastructure` | 부수효과 | `native/tty.c` termios FFI(`Tty`), `native/clock.c` 날짜 FFI와 난수(`Host`), 그래프 디렉터리 읽기·쓰기(`Storage`), `Ports IO` 구현(`Terminal`). 판단 로직 없이 읽고 쓰기만 합니다 |
 
 ### 설계 원칙과 코드 대응
 
@@ -217,7 +219,7 @@ LeanJournal/                      워크스페이스 루트 = 컴포지션 루�
 - **ADT 상태 머신 + 순수 전이 함수** ([Machine/](packages/application/JournalApplication/Machine), [Transitions/](packages/application/JournalApplication/Transitions))
 
   ```lean
-  inductive AppState | running (session : Session) | halted
+  inductive AppState | running (session : Session) | closing (session : Session) | halted
   inductive Dialogue | helix (mode : HelixMode) | emacs (mode : EmacsMode)
   inductive PromptPurpose | block (origin : Board) (fresh : Bool) | command
   inductive Event | key (key : Key) | resized (viewport : Viewport) | inputClosed
@@ -226,19 +228,28 @@ LeanJournal/                      워크스페이스 루트 = 컴포지션 루�
   inductive Effect | write (id : PageId) (page : Page) | rescan
 
   def step : AppState → Event → AppState
+
+  -- 터미널 입력도 같은 방식입니다 (JournalTerminal)
+  inductive KeyDecoder.Input | byte (b : UInt8) | timeout | eof
+  inductive KeyDecoder.State | ground | escape | csi (seq : List UInt8) | ss3
+                             | utf8 (seq : List UInt8) (missing : Nat)
+
+  def KeyDecoder.step : State → Input → State × Option Signal
   ```
+
+  `:wq`는 플래그가 아니라 `closing` 상태입니다. 남은 쓰기가 모두 성공하면 `halted`로, 하나라도 실패하면 `running`으로 돌아가고, 그동안의 키 입력은 무시합니다. 키 디코더는 `ESC [ 1 ; 3 A` 같은 여러 바이트짜리 키를 상태로 기억하므로, 셸(`Terminal.readSignal`)은 바이트를 하나씩 읽어 `step`에 넘기기만 합니다.
 
   블록 편집은 제자리에서 이루어지고, 편집을 시작할 때의 `Board`를 프롬프트가 들고 있다가 취소하면 되돌리고 저장하면 undo 지점으로 남깁니다. "저장하지 않은 변경"은 플래그가 아니라 `page != disk` 비교이므로, 변경을 모두 실행 취소하면 다시 깨끗한 상태가 됩니다.
 
 ### 증명된 것과 테스트로 확인한 것
 
-- **증명**: 모든 전이가 선택 커서를 범위 안에 둔다(`step_valid`), `halted`는 흡수 상태다(`step_halted`), 입력 커서는 텍스트를 벗어날 수 없다(`LineBuffer`는 zipper).
-- **테스트**: Org 읽기 → 쓰기 왕복이 바이트 단위로 같다는 것, 아웃라인 연산, 두 키맵의 동작, 저장·종료 흐름, 화면 폭 계산은 `lake test`의 스펙으로 확인합니다. Org 왕복은 정리로 증명하지 않았습니다.
+- **증명**: 모든 전이가 선택 커서를 범위 안에 둔다(`step_valid`), `halted`는 흡수 상태다(`step_halted`), 입력 커서는 텍스트를 벗어날 수 없다(`LineBuffer`는 zipper), 키 디코더는 타임아웃이 오면 어느 상태에서든 신호를 낸다(`KeyDecoder.step_timeout_emits`).
+- **테스트**: Org 읽기 → 쓰기 왕복이 바이트 단위로 같다는 것, 아웃라인 연산, 두 키맵의 동작, 저장·종료 흐름, 화면 폭 계산, 키 디코딩, CLI 옵션과 그래프 디렉터리 결정은 `lake test`의 스펙으로 확인합니다. Org 왕복은 정리로 증명하지 않았습니다.
 
 ### 실행 흐름
 
 ```text
-tty.c ──bytes──▶ KeyDecoder ──Signal──▶ Program.loop ──Event──▶ step (pure)
+tty.c ──Input──▶ KeyDecoder.step ─Signal─▶ Program.loop ──Event──▶ step (pure)
                                           │  ▲                     │
 journals/*.org ◀── Storage ◀──Effect──────┘  └──Event.written──────┤
 stdout ◀──ANSI── Ansi.interactive ◀──Frame── View.frame ◀──Session─┘

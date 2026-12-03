@@ -26,11 +26,15 @@ private def onKey (session : Session) (key : Key) : AppState :=
 def step (state : AppState) (event : Event) : AppState :=
   match state, event with
   | .halted, _ => .halted
-  | .running _, .inputClosed => .halted
-  | .running session, .resized viewport => (AppState.running { session with viewport }).normalize
-  | .running session, .written id page error => (session.onWritten id page error).normalize
-  | .running session, .scanned files => (AppState.running (session.onScanned files)).normalize
+  | _, .inputClosed => .halted
+  | state, .resized viewport => (state.mapSession ({ · with viewport })).normalize
+  | state, .scanned files => (state.mapSession (·.onScanned files)).normalize
+  | .running session, .written id page error =>
+    (AppState.running (session.onWritten id page error)).normalize
+  | .closing session, .written id page error => (session.onClosingWrite id page error).normalize
   | .running session, .key key => (onKey session key).normalize
+  -- Nothing is typed into a session that is closing down.
+  | .closing session, .key _ => (AppState.closing session).normalize
 
 /-- Every transition keeps the selection cursor in bounds. -/
 theorem step_valid (state : AppState) (event : Event) : (step state event).Valid := by

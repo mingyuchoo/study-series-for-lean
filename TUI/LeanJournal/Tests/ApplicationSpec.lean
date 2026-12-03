@@ -167,6 +167,11 @@ private def savingSuite : List (IO Bool) :=
     | .write id page :: _ =>
       step (.running { sess saving with outbox := [] }) (.written id page (some "disk full"))
     | _ => saving
+  let closing := cmd edited "wq"
+  let closingFailed :=
+    match closing.dequeue? with
+    | some (.write id page, rest) => step rest (.written id page (some "disk full"))
+    | _ => closing
   let reloadedDirty :=
     step edited (.scanned [(journalPath, "* from disk\n"), ("pages/Lean.org", "* changed\n")])
   let reloadedClean := step hx0 (.scanned [(journalPath, "* from disk\n")])
@@ -189,6 +194,16 @@ private def savingSuite : List (IO Bool) :=
     assertTrue ":q! discards changes" (cmd edited "q!").isHalted,
     assertTrue ":wq waits for the write" !(cmd edited "wq").isHalted,
     assertTrue ":wq quits once the write succeeded" (settle (cmd edited "wq")).isHalted,
+    assertTrue ":wq enters the closing state"
+      (match closing with
+      | .closing _ => true
+      | _ => false),
+    assertEq "keys are ignored while closing" (press closing [.char 'x', .char 'j']) closing,
+    assertTrue "a failed write calls the quit off"
+      (match closingFailed with
+      | .running session => session.status.startsWith "Save failed"
+      | _ => false),
+    assertTrue "the input ending while closing still halts" (step closing .inputClosed).isHalted,
     assertTrue "Space+q quits a clean session" (press hx0 [.char ' ', .char 'q']).isHalted,
     assertEq ":reload asks for a rescan" (sess (cmd hx0 "reload")).outbox [Effect.rescan],
     assertEq "reload adopts files changed on disk" (headAt reloadedClean 0) "from disk",

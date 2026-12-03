@@ -14,6 +14,25 @@ structure Options where
   showHelp : Bool := false
   deriving Repr, BEq
 
+/-- The environment variables that matter to the executable, as read at start-up. -/
+structure Environment where
+  /-- `$LEANJOURNAL_GRAPH` -/
+  graph : Option String := none
+  /-- `$HOME` -/
+  home : Option String := none
+  /-- `%USERPROFILE%` (the home directory on Windows) -/
+  userProfile : Option String := none
+  deriving Repr, BEq
+
+/-- The graph directory: `--graph`, else `$LEANJOURNAL_GRAPH`, else `~/.lean-journal`
+(the current directory only when no home directory is known). Empty values count as unset. -/
+def graphRoot (opts : Options) (env : Environment) : System.FilePath :=
+  let set (value : Option String) : Option String := value.filter (!·.isEmpty)
+  match opts.graph <|> set env.graph, set env.home <|> set env.userProfile with
+  | some dir, _ => dir
+  | none, some home => (home : System.FilePath) / ".lean-journal"
+  | none, none => "."
+
 def usageText : String :=
   String.intercalate "\n"
     ["LeanJournal — Logseq-style Org outliner and journal (pure Lean 4 + POSIX termios TUI)", "",

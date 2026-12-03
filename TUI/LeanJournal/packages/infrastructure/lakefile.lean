@@ -2,12 +2,15 @@ import Lake
 
 open System Lake DSL
 
-/-- Outermost layer: the only package with side effects (termios FFI, stdout, files, clock). -/
+/-- Outermost layer: the only package with side effects, and nothing but side effects
+(termios FFI, stdout, files, clock). -/
 package JournalInfrastructure
 
 require JournalApplication from ".." / "application"
 
 require JournalPresentation from ".." / "presentation"
+
+require JournalTerminal from ".." / "terminal"
 
 /-- Compile one C file from `native/` against the Lean headers. -/
 def nativeObject (pkg : Package) (name : String) : FetchM (Job FilePath) := do

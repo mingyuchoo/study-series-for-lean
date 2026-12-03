@@ -2,7 +2,7 @@ import JournalPresentation.Frame
 
 /-! Pure encoder from device-independent `Frame`s to ANSI escape sequences. -/
 
-namespace JournalInfrastructure.Ansi
+namespace JournalTerminal.Ansi
 
 open JournalPresentation
 
@@ -97,4 +97,4 @@ def interactive (frame : Frame) : String :=
 def plain (frame : Frame) : String :=
   String.intercalate "\n" (frame.lines.toList.map encodeLine)
 
-end JournalInfrastructure.Ansi
+end JournalTerminal.Ansi

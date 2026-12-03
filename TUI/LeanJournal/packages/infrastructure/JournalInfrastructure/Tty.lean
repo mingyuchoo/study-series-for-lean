@@ -1,11 +1,11 @@
 import JournalApplication.Data.Viewport
-import JournalInfrastructure.Ansi
+import JournalTerminal
 
 /-! Effectful bindings to the POSIX terminal (`native/tty.c`) and stdout. -/
 
 namespace JournalInfrastructure.Tty
 
-open JournalApplication
+open JournalApplication JournalTerminal
 
 /-- Returns `true` if both stdin and stdout are attached to a TTY. -/
 @[extern "lean_tty_is_tty"]
@@ -30,6 +30,10 @@ opaque pollResized : IO Bool
 /-- Reads a single byte (`0..255`), `256` on timeout/EINTR, or `257` on read error. -/
 @[extern "lean_tty_read_byte"]
 opaque readByteRaw : IO UInt32
+
+/-- Read one input for the key decoder: a byte, a timeout or the end of input. -/
+def readInput : IO KeyDecoder.Input :=
+  KeyDecoder.Input.ofCode <$> readByteRaw
 
 /-- Current terminal size. -/
 def getViewport : IO Viewport := do

@@ -68,12 +68,8 @@ def mx (state : AppState) (text : String) : AppState :=
 
 /-- Perform the pending writes as if they all succeeded, as the shell would. -/
 def settle (state : AppState) (fuel : Nat := 20) : AppState :=
-  match fuel, state with
-  | fuel + 1, .running session =>
-    match session.outbox with
-    | .write id page :: rest =>
-      settle (step (.running { session with outbox := rest }) (.written id page none)) fuel
-    | _ => state
+  match fuel, state.dequeue? with
+  | fuel + 1, some (.write id page, rest) => settle (step rest (.written id page none)) fuel
   | _, _ => state
 
 /-- The live session (a blank one if the application halted). -/

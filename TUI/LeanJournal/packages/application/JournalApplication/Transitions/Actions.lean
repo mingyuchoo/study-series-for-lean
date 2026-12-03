@@ -27,8 +27,7 @@ def selectLast (s : Session) : Session :=
 /-- Create an empty sibling after (or before) the selected block and start typing in it. -/
 def startInsert (s : Session) (after : Bool) (msg : String) : Session :=
   let origin := s.board
-  let (page, pos) := origin.page.insertNear after origin.selected #[{}]
-  let grown : Session := { s with board := { page := page, selected := pos } }
+  let grown : Session := { s with board := Outliner.insertNear after #[{}] origin }
   (grown.enter (.prompting s.keymap { purpose := .block origin true })).say msg
 
 /-- Start typing in the selected block (or in a new one if the page is empty). -/
@@ -45,10 +44,8 @@ def startEdit (s : Session) (cursorAtEnd : Bool) (clearText : Bool := false) : S
 
 /-- Indent or outdent the block being edited, without leaving the edit. -/
 def nudge (s : Session) (deeper : Bool) : Session :=
-  let moved :=
-    if deeper then s.board.page.indent s.board.selected else s.board.page.outdent s.board.selected
-  match moved with
-  | some page => { s with board := { s.board with page := page } }
+  match if deeper then Outliner.indentFocused s.board else Outliner.outdentFocused s.board with
+  | some board => { s with board := board }
   | none => s.say (if deeper then "Cannot indent here" else "Cannot outdent here")
 
 /-- Finish a block edit. A blank new block is thrown away; anything else is saved into the
@@ -58,8 +55,7 @@ def finishBlock (s : Session) (origin : Board) (fresh : Bool) (draft : String)
   let text := Text.trim draft
   if fresh && text.isEmpty then ({ s with board := origin } : Session).browse.say "Done"
   else
-    let changed : Board :=
-      { s.board with page := s.board.page.modify s.board.selected (·.withHead text) }
+    let changed : Board := ((Outliner.amend (·.withHead text) s.board).map (·.2)).getD s.board
     let settled : Session := { s with board := changed }
     if changed.page == origin.page then settled.browse.say "No changes"
     else
@@ -264,18 +260,22 @@ def requestQuit (s : Session) : AppState :=
 
 /-- Save everything, then quit once the writes have succeeded. -/
 def saveAndQuit (s : Session) : AppState :=
-  if s.dirtyDocs.isEmpty then .halted else ({ s.saveAll with closing := true } : Session)
+  if s.dirtyDocs.isEmpty then .halted else .closing s.saveAll
 
 /-- A write finished: record what is on disk now, or report the failure. -/
-def onWritten (s : Session) (id : PageId) (page : Page) (error : Option String) : AppState :=
+def onWritten (s : Session) (id : PageId) (page : Page) (error : Option String) : Session :=
   match error with
-  | some msg => ({ s with closing := false } : Session).say s!"Save failed ({id.path}): {msg}"
-  | none =>
-    let saved :=
-      ({ s with library := s.library.markSaved id page } : Session).say s!"Wrote {id.path}"
-    if saved.closing && saved.outbox.isEmpty then
-      if saved.dirtyDocs.isEmpty then .halted else ({ saved with closing := false } : Session)
-    else saved
+  | some msg => s.say s!"Save failed ({id.path}): {msg}"
+  | none => ({ s with library := s.library.markSaved id page } : Session).say s!"Wrote {id.path}"
+
+/-- A write finished while closing down: a failure calls the quit off, the last success
+completes it (unless something became dirty meanwhile). -/
+def onClosingWrite (s : Session) (id : PageId) (page : Page) (error : Option String) : AppState :=
+  let next := s.onWritten id page error
+  if error.isSome then .running next
+  else
+    if !next.outbox.isEmpty then .closing next
+    else if next.dirtyDocs.isEmpty then .halted else .running next
 
 /-- The graph was read again: adopt it, keeping pages with unsaved changes as they are. -/
 def onScanned (s : Session) (files : List (String × String)) : Session :=
@@ -368,9 +368,8 @@ def promptCommon (s : Session) (prompt : Prompt) : Key → AppState
   | .ctrl 'k' => s.compose prompt (·.kill LineBuffer.killToEnd)
   | .ctrl 'u' => s.compose prompt (·.kill LineBuffer.killToStart)
   | .char c =>
-    match
-      Composition.type (inputLimit prompt) c { draft := prompt.draft, killRing := s.killRing } with
-    | some _ => s.compose prompt (·.edit (·.insertChar c))
+    match s.compose? prompt (·.type (inputLimit prompt) c) with
+    | some typed => typed
     | none => s.say s!"Maximum length ({inputLimit prompt}) reached"
   | _ => s
 

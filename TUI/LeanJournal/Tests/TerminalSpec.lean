@@ -1,13 +1,13 @@
-import JournalInfrastructure
 import JournalPresentation
+import JournalTerminal
 import Tests.Harness
 
-/-! Infrastructure layer (pure parts only): key decoding and ANSI encoding. -/
+/-! Terminal codec (pure): the key decoder state machine and the ANSI encoder. -/
 
-namespace Tests.InfrastructureSpec
+namespace Tests.TerminalSpec
 
-open JournalApplication JournalPresentation JournalInfrastructure
-open JournalInfrastructure.KeyDecoder
+open JournalApplication JournalPresentation JournalTerminal
+open JournalTerminal.KeyDecoder
 
 /-- Compile-time proofs: ANSI CSI, Meta/Alt, and Emacs Ctrl key decoding. -/
 example : decodeBytes [27, 91, 65] = .key .up :=
@@ -68,8 +68,22 @@ def suite : List (IO Bool) :=
     assertEq "decode Backspace (127)" (decodeBytes [127]) (.key .backspace),
     assertEq "decode Enter" (decodeBytes [13]) (.key .enter),
     assertEq "decode Alt+Up" (decodeBytes [27, 91, 49, 59, 51, 65]) (.key .altUp),
-    assertEq "decode read timeout" (decodeBytes [256]) .idle,
-    assertEq "decode end of input" (decodeBytes [257]) .closed,
+    assertEq "decode read timeout" (decodeFrom .ground [.timeout]) .idle,
+    assertEq "decode end of input" (decodeFrom .ground [.eof]) .closed,
+    assertEq "the FFI read codes map onto the decoder's inputs" ([65, 256, 257].map Input.ofCode)
+      [.byte 65, .timeout, .eof],
+    assertEq "a lone ESC becomes a key once the input falls silent" (decodeBytes [27]) (.key .esc),
+    assertEq "ESC [ followed by silence is Alt+[" (decodeBytes [27, 91]) (.key (.alt '[')),
+    assertEq "the decoder waits in the CSI state for the final byte" (step (.csi [49]) (.byte 59))
+      (.csi [49, 59], none),
+    assertEq "a finished key returns the decoder to the ground state"
+      (step (.csi [49, 59, 51]) (.byte 65)) (.ground, some (.key .altUp)),
+    assertEq "typed Hangul arrives as one character key" (decodeBytes [0xED, 0x95, 0x9C])
+      (.key (.char '한')),
+    assertEq "a UTF-8 sequence cut short is an unknown key" (decodeBytes [0xED, 0x95])
+      (.key .unknown),
+    assertEq "end of input in the middle of a key closes the stream"
+      (decodeFrom .ground [.byte 27, .byte 91, .eof]) .closed,
     assertEq "decode UTF-8 Hangul" (decodeUtf8 [0xED, 0x95, 0x9C]) (some '한'),
     assertEq "decode UTF-8 two-byte sequence" (decodeUtf8 [0xC3, 0xA9]) (some 'é'),
     assertEq "decode UTF-8 four-byte sequence" (decodeUtf8 [0xF0, 0x9F, 0x98, 0x80]) (some '😀'),
@@ -88,4 +102,4 @@ def suite : List (IO Bool) :=
     assertTrue "Ansi.interactive omits clearToEndOfLine on full frame"
       (((Ansi.interactive frame).splitOn Ansi.clearToEndOfLine).length == 1)]
 
-end Tests.InfrastructureSpec
+end Tests.TerminalSpec

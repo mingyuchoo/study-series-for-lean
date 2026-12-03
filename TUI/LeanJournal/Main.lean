@@ -4,29 +4,14 @@ import LeanJournal
 
 /-! Composition root: the only place where the pure layers meet the effectful adapters. -/
 
-open LeanJournal JournalApplication JournalPresentation JournalInfrastructure
+open LeanJournal JournalApplication JournalPresentation JournalTerminal JournalInfrastructure
 
-/-- The user's home directory (`$HOME`, or `%USERPROFILE%` on Windows). -/
-private def homeDir : IO (Option System.FilePath) := do
-  for name in ["HOME", "USERPROFILE"] do
-    if let some dir := (← IO.getEnv name).filter (!·.isEmpty) then
-      return some dir
-  return none
-
-/-- The graph directory: `--graph`, else `$LEANJOURNAL_GRAPH`, else `~/.lean-journal`
-(the current directory only when no home directory is known). -/
-private def graphRoot (opts : Cli.Options) : IO System.FilePath := do
-  match opts.graph with
-  | some dir =>
-    return dir
-  | none =>
-    match (← IO.getEnv "LEANJOURNAL_GRAPH").filter (!·.isEmpty) with
-    | some dir =>
-      return dir
-    | none =>
-      return match ← homeDir with
-        | some home => home / ".lean-journal"
-        | none => "."
+/-- The environment variables the graph directory is chosen from. -/
+private def readEnvironment : IO Cli.Environment := do
+  return {
+      graph := ← IO.getEnv "LEANJOURNAL_GRAPH"
+      home := ← IO.getEnv "HOME"
+      userProfile := ← IO.getEnv "USERPROFILE" }
 
 /-- Name shown in the title bar: the directory's own name. -/
 private def graphLabel (root : System.FilePath) : IO String := do
@@ -51,7 +36,7 @@ def main (args : List String) : IO UInt32 := do
     if opts.showHelp then
       IO.println Cli.usageText
       return 0
-    let root ← graphRoot opts
+    let root := Cli.graphRoot opts (← readEnvironment)
     let label ← graphLabel root
     let ports := Terminal.ports View.frame root
     if opts.snapshot then
