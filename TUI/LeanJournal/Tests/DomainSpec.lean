@@ -178,7 +178,41 @@ private def markupSuite : List (IO Bool) :=
       (({ body := ["", "#+BEGIN_SRC", "a", "", ":b:", "#+END_SRC", ""] } : Block).displayBody)
       ["#+BEGIN_SRC", "a", "", ":b:", "#+END_SRC"]]
 
+private def blockRefSuite : List (IO Bool) :=
+  let (first, seed) := Uuid.generate 0
+  let (second, _) := Uuid.generate seed
+  let planned := ({ title := "x" } : Block).plan .scheduled (some today)
+  let tagged := planned.withId targetId
+  let ideas := Org.parse ((refFiles.getD 1 ("", "")).2)
+  [assertTrue "Uuid.isUuid accepts a UUID" (Uuid.isUuid targetId.toList),
+    assertTrue "Uuid.isUuid rejects other text" !(Uuid.isUuid "not-a-uuid".toList),
+    assertTrue "Uuid.generate makes a UUID" (Uuid.isUuid first.toList),
+    assertEq "Uuid.generate marks version 4" (first.toList.getD 14 ' ') '4',
+    assertTrue "Uuid.generate marks the variant"
+      ("89ab".toList.contains (first.toList.getD 19 ' ')),
+    assertTrue "Uuid.generate moves on with the next seed" (first != second),
+    assertEq "Link.blockRefs finds ((uuid)) once, ignoring case"
+      (Link.blockRefs s!"a (({targetId})) b ((({targetId.toUpper}))) ((word)) (( ))") [targetId],
+    assertEq "Link.refs leaves block references alone" (Link.refs s!"(({targetId}))") [],
+    assertEq "Block.id? reads the drawer" ((ideas.get? 1).bind Block.id?) (some targetId),
+    assertEq "Block.id? reads an upper-case key"
+      (({ body := [":PROPERTIES:", ":ID:  abc", ":END:"] } : Block).id?) (some "abc"),
+    assertEq "Block.id? ignores text outside the drawer" (({ body := [":id: abc"] } : Block).id?)
+      none,
+    assertEq "Block.withId writes the drawer below planning lines" tagged.body
+      ["SCHEDULED: <2026-12-03 Thu>", ":PROPERTIES:", s!":id: {targetId}", ":END:"],
+    assertEq "Block.withId keeps an existing id" (tagged.withId "other") tagged,
+    assertEq "folding keeps the id" ((tagged.setCollapsed true).setCollapsed false) tagged,
+    assertEq "Page.findId? ignores case" (ideas.findId? targetId.toUpper) (some 1),
+    assertEq "Markup reads a block reference"
+      (tones (Markup.inline s!"see (({targetId})) and ((prose))"))
+      [("see ", .plain), (targetId, .blockRef), (" and ((prose))", .plain)],
+    assertEq "Markup.plain resolves block references"
+      (Markup.plain s!"*see* (({targetId}))" fun _ => some "there") "see there",
+    assertEq "Markup.plain keeps an unresolved reference" (Markup.plain s!"(({targetId}))")
+      s!"(({targetId}))"]
+
 def suite : List (IO Bool) :=
-  dateSuite ++ orgSuite ++ outlineSuite ++ pageIdSuite ++ markupSuite
+  dateSuite ++ orgSuite ++ outlineSuite ++ pageIdSuite ++ markupSuite ++ blockRefSuite
 
 end Tests.DomainSpec

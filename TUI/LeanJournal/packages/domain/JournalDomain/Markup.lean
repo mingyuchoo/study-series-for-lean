@@ -15,6 +15,8 @@ inductive Tone where
   | verbatim
   /-- A reference to a page of the graph. -/
   | pageRef
+  /-- A reference to a block: the run's text is the block's id, for the view to resolve. -/
+  | blockRef
   /-- A link that points outside the graph. -/
   | link
   | timestamp
@@ -143,6 +145,7 @@ private def lex? (chars : List Char) (prev : Option Char) : Option (Lexeme × Li
   | '[' :: '#' :: p :: ']' :: rest =>
     if p.isUpper || p.isDigit then some (.atom (String.ofList ['[', '#', p, ']']) .priority, rest)
     else none
+  | '(' :: '(' :: rest => (Link.blockRef? rest).map fun (id, after) => (.atom id .blockRef, after)
   | '<' :: rest => timestamp? '<' '>' rest
   | '[' :: rest => timestamp? '[' ']' rest
   | '#' :: rest =>
@@ -198,6 +201,13 @@ def splitTags (title : String) : String × String :=
 def title (text : String) : List Inline :=
   let (head, tags) := splitTags text
   inline head ++ (if tags.isEmpty then [] else [{ text := tags, tone := .tag }])
+
+/-- Inline text as it reads without markup. Block references are passed through `resolve`;
+one that names no block stays as written. -/
+def plain (text : String) (resolve : String → Option String := fun _ => none) : String :=
+  String.join
+    ((title text).map fun run =>
+      if run.tone == .blockRef then (resolve run.text).getD s!"(({run.text}))" else run.text)
 
 /-! ### Body lines -/
 

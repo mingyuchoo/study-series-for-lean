@@ -15,6 +15,7 @@ private def onGoto (s : Session) : Key → AppState
   | .char 'p' => s.openCommand "page "
   | .char 'd' => s.follow
   | .char 'r' => s.showBacklinks
+  | .char 'R' => s.showBlockRefs
   | .esc | .ctrl 'c' => s.say "Goto cancelled"
   | _ => s.say "Unknown goto target"
 
@@ -26,6 +27,7 @@ private def onSpace (s : Session) : Key → AppState
   | .char 'b' => s.showBacklinks
   | .char 'a' => s.showAgenda
   | .char 'p' => s.showPages
+  | .char 'j' => s.toggleFeed
   | .char 's' => s.openCommand "schedule "
   | .char 'd' => s.openCommand "deadline "
   | .char 'k' => s.switchKeymap s.keymap.toggle
@@ -46,10 +48,10 @@ private def onNormal (s : Session) : Key → AppState
   | .endKey => s.selectLast
   | .char 'g' =>
     (s.enter (.helix (.normal .goto))).say
-      "g-  [g:first  e:last  t:today  p:page  d:follow link  r:backlinks  Esc:cancel]"
+      "g-  [g:first  e:last  t:today  p:page  d:follow  r:backlinks  R:block refs  Esc:cancel]"
   | .char ' ' =>
     (s.enter (.helix (.normal .space))).say
-      "SPC-  [w:save W:all f:search b:backlinks a:agenda p:pages s:sched d:deadline k:keymap q:quit]"
+      "SPC-  [w:save W:all f:search b:backlinks a:agenda p:pages j:feed s:sched d:deadline k:keymap q:quit]"
   | .enter => s.follow
   | .char 'x' | .char 't' => s.curate Curation.cycle
   | .char 'o' => s.startInsert true newBlockHint
@@ -63,6 +65,7 @@ private def onNormal (s : Session) : Key → AppState
   | .char 'd' => s.curate (Curation.delete true)
   | .alt 'd' => s.curate (Curation.delete false)
   | .char 'y' => s.curate Curation.yank
+  | .char 'Y' => s.copyRef
   | .char 'p' => s.curate (Curation.paste true)
   | .char 'P' => s.curate (Curation.paste false)
   | .char 'u' => s.curate Curation.undo

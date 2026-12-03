@@ -63,6 +63,17 @@ def markSaved (l : Library) (id : PageId) (page : Page) : Library :=
   | some idx => { docs := l.docs.modify idx fun doc => { doc with disk := page } }
   | none => l
 
+/-- The block whose `:id:` property is `id`, with its page and its index there. -/
+def findBlock? (l : Library) (id : String) : Option (Document × Nat × Block) :=
+  l.docs.findSome? fun doc =>
+    (doc.page.findId? id).bind fun idx => (doc.page.get? idx).map fun block => (doc, idx, block)
+
+/-- What a reference to the block `id` is shown as: the block's heading without markup. -/
+def refText? (l : Library) (id : String) : Option String :=
+  (l.findBlock? id).map fun (_, _, block) =>
+    let text := Markup.plain block.headText
+    if (Text.trim text).isEmpty then "(empty block)" else text
+
 def dirtyDocs (l : Library) : Array Document :=
   l.docs.filter (·.dirty)
 

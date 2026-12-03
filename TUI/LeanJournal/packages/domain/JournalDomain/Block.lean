@@ -105,7 +105,7 @@ def isOpen (b : Block) : Bool :=
 def fullText (b : Block) : String :=
   String.intercalate "\n" (b.headText :: b.body)
 
-/-! ### Properties drawer (`:collapsed: true`, as Logseq writes it) -/
+/-! ### Properties drawer (`:collapsed: true` and `:id: <uuid>`, as Logseq writes them) -/
 
 private def collapsedLine : String :=
   ":collapsed: true"
@@ -123,21 +123,44 @@ private def dropEmptyDrawer : List String → List String
     else first :: dropEmptyDrawer (second :: rest)
   | lines => lines
 
-private def addCollapsed : List String → List String
-  | [] => [":PROPERTIES:", collapsedLine, ":END:"]
+/-- Put the property line `entry` into the drawer, creating the drawer (below any
+planning lines) when the block has none. -/
+private def addProperty (entry : String) : List String → List String
+  | [] => [":PROPERTIES:", entry, ":END:"]
   | line :: rest =>
-    if Text.trim line == ":PROPERTIES:" then line :: collapsedLine :: rest
+    if Text.trim line == ":PROPERTIES:" then line :: entry :: rest
     else
-      if isPlanningLine line then line :: addCollapsed rest
-      else ":PROPERTIES:" :: collapsedLine :: ":END:" :: line :: rest
+      if isPlanningLine line then line :: addProperty entry rest
+      else ":PROPERTIES:" :: entry :: ":END:" :: line :: rest
 
 /-- Fold or unfold the block by editing its properties drawer. -/
 def setCollapsed (b : Block) (value : Bool) : Block :=
   if value == b.collapsed then b
   else
-    if value then { b with body := addCollapsed b.body }
+    if value then { b with body := addProperty collapsedLine b.body }
     else
       { b with body := dropEmptyDrawer (b.body.filter fun line => Text.trim line != collapsedLine) }
+
+/-- The lines inside the block's (first) properties drawer. -/
+private def drawerLines : List String → Bool → List String
+  | [], _ => []
+  | line :: rest, inside =>
+    let text := (Text.trim line).toUpper
+    if inside then if text == ":END:" then [] else line :: drawerLines rest true
+    else drawerLines rest (text == ":PROPERTIES:")
+
+/-- The block's `:id:` property: the name `((id))` references find it by. -/
+def id? (b : Block) : Option String :=
+  (drawerLines b.body false).findSome? fun line =>
+    let chars := (Text.trim line).toList
+    if (String.ofList (chars.take 4)).toLower == ":id:" then
+      let value := Text.trim (String.ofList (chars.drop 4))
+      if value.isEmpty then none else some value
+    else none
+
+/-- Give the block an `:id:` property, unless it already has one. -/
+def withId (b : Block) (id : String) : Block :=
+  if b.id?.isSome then b else { b with body := addProperty s!":id: {id}" b.body }
 
 private def displayLines : List String → Bool → Bool → List String
   | [], _, _ => []

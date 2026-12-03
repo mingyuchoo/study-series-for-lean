@@ -52,12 +52,50 @@ def suite : List (IO Bool) :=
     .running (Session.initial { rows := 24, cols := 60 } .helix today markupFiles)
   let linesMarkup := linesOf (press markup [.char 'j'])
   let linesMarkupEdit := linesOf (press markup [.char 'a'])
-  [assertEq "fitWidth exact length" (fitWidth "abc" 6).length 6,
+  let linesRefs := linesOf (press (startRefs .helix) [.char 'j'])
+  let linesRefsEdit := linesOf (press (startRefs .helix) [.char 'a'])
+  let feed := hx0
+  let linesFeed := linesOf feed
+  let linesNoFeed := linesOf (press hx0 [.char ' ', .char 'j'])
+  let linesFeedOlder := linesOf (press feed [.char 'g', .char 'e', .char 'j'])
+  let linesFeedEmpty := linesOf (press feed [.char ']'])
+  let linesFeedEdited :=
+    linesOf (press feed [.char 'x', .char 'g', .char 'e', .char 'j', .char 'k'])
+  [assertTrue "feed shows the day on the board under its date"
+      (showsText linesFeed "│ Dec 3rd, 2026 (Thu)" &&
+        showsText linesFeed "◉ TODO buy milk Groceries"),
+    assertTrue "feed shows the older day below"
+      (showsText linesFeed "│ Dec 2nd, 2026 (Wed)" &&
+        showsText linesFeed "◉ WAITING reply about Groceries"),
+    assertTrue "feed names itself in the summary"
+      (showsText linesFeed "Journal feed: Dec 3rd, 2026"),
+    assertTrue "without the feed, other days are not shown"
+      !(showsText linesNoFeed "Dec 2nd, 2026"),
+    assertTrue "feed starts at the day on the board"
+      (showsText linesFeedOlder "│ Dec 2nd, 2026 (Wed)" && !(showsText linesFeedOlder "buy milk")),
+    assertTrue "feed shows an empty day with its hint and the days below"
+      (showsText linesFeedEmpty "│ Dec 4th, 2026 (Fri)" && showsText linesFeedEmpty "Empty page" &&
+        showsText linesFeedEmpty "│ Dec 3rd, 2026 (Thu)"),
+    assertTrue "feed marks a day with unsaved changes"
+      (showsText linesFeedEdited "│ Dec 3rd, 2026 (Thu) [+]"),
+    assertEq "feed fills 24 rows" linesFeed.size 24,
+    assertTrue "feed fills 80 cols" (allLinesHaveWidth linesFeed 80),
+    assertTrue "view shows a block reference as the text of its block"
+      (showsText linesRefs "◉ see TODO target idea today"),
+    assertEq "view underlines a resolved block reference"
+      ((styleOf linesRefs "TODO target idea").map (·.underline)) (some true),
+    assertTrue "view shows an unresolved block reference as written"
+      (showsText linesRefs "◉ lost ((00000000-0000-4000-8000-000000000000))"),
+    assertTrue "editing shows the raw block reference"
+      (showsText linesRefsEdit s!"see (({targetId})) today"),
+    assertTrue "view keeps its width with block references" (allLinesHaveWidth linesRefs 80),
+    assertEq "fitWidth exact length" (fitWidth "abc" 6).length 6,
     assertEq "truncate adds ellipsis" (truncate "abcdef" 4) "abc…",
     assertEq "displayWidth counts Hangul as two cells" (displayWidth "한글 ab") 7,
     assertEq "truncate never splits a wide character" (truncate "한글한글" 4) "한…",
     assertEq "fitWidth pads wide text to the exact width" (displayWidth (fitWidth "한글한글" 4)) 4,
-    assertTrue "view shows the journal title" (showsText lines80x24 "Journal: Dec 3rd, 2026 (Thu)"),
+    assertTrue "view shows the journal title"
+      (showsText linesNoFeed "Journal: Dec 3rd, 2026 (Thu)"),
     assertTrue "view Helix shows HELIX" (showsText lines80x24 "HELIX · NOR"),
     assertTrue "view Emacs shows EMACS" (showsText linesEm80x24 "EMACS · OUTLINE"),
     assertTrue "view shows blocks with bullets" (showsText lines80x24 "◉ TODO buy milk Groceries"),

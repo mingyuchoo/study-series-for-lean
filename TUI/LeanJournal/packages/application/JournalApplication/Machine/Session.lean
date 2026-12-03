@@ -42,6 +42,12 @@ structure Session where
   viewport : Viewport := {}
   /-- Effects waiting to be performed by the imperative shell. -/
   outbox : List Effect := []
+  /-- Show journals as a feed: the days stacked newest first, the cursor crossing from one
+  day into the next. Only applies while a journal is on the board. On from the start, as
+  in Logseq. -/
+  feed : Bool := true
+  /-- Entropy for new block ids; replaced each time one is made. -/
+  seed : Nat := 0
   /-- Quit as soon as the pending writes have succeeded. -/
   closing : Bool := false
   deriving Repr, BEq
@@ -167,6 +173,24 @@ def document (s : Session) : Document :=
 /-- Pages with unsaved changes. -/
 def dirtyDocs (s : Session) : Array Document :=
   s.sync.library.dirtyDocs
+
+/-! ### The journal feed -/
+
+/-- The day on the board, while the journal feed is showing. -/
+def feedDate? (s : Session) : Option Date :=
+  match s.feed, s.current with
+  | true, .journal date => some date
+  | _, _ => none
+
+/-- Days of the feed, newest first: journals with content, today and the day on the board. -/
+def feedDays (s : Session) : List Date :=
+  Inquiry.journalDays s.sync.library (s.today :: (s.feedDate?.map fun date => [date]).getD [])
+
+/-- The feed's next day below (`older`) or above the one on the board. -/
+def feedNeighbour? (s : Session) (older : Bool) : Option Date :=
+  s.feedDate?.bind fun date =>
+    if older then s.feedDays.find? (·.toNat < date.toNat)
+    else (s.feedDays.filter (·.toNat > date.toNat)).getLast?
 
 /-! ### Binding session data to DCI contexts -/
 

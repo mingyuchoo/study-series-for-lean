@@ -29,6 +29,8 @@ inductive Command where
   /-- `add` alone starts a new block; `add <text>` adds it directly. -/
   | add (text : Option String)
   | today
+  /-- Turn the journal feed on or off. -/
+  | feed
   | journalStep (forward : Bool)
   | back
   /-- `page` alone lists the pages; `page <name>` opens (or creates) one. -/
@@ -37,6 +39,10 @@ inductive Command where
   | backlinks
   | agenda
   | follow
+  /-- Copy a `((reference))` to the selected block. -/
+  | copyRef
+  /-- List the blocks that refer to the selected block. -/
+  | blockRefs
   /-- The argument is a date as typed (`2026-12-24`, `today`, `+3`, `none`, …). -/
   | plan (kind : Planning) (date : String)
   | unknown (raw : String)
@@ -78,6 +84,7 @@ def parse (input : String) : Command :=
   | "fold" | "org-cycle" => .fold
   | "add" | "new" | "open-line" => .add (optional arg)
   | "today" | "journal" => .today
+  | "feed" | "journals" => .feed
   | "next" | "tomorrow" => .journalStep true
   | "prev" | "previous" | "yesterday" => .journalStep false
   | "back" => .back
@@ -87,6 +94,8 @@ def parse (input : String) : Command :=
   | "backlinks" | "refs" => .backlinks
   | "agenda" | "todos" | "org-agenda" => .agenda
   | "follow" | "org-open-at-point" => .follow
+  | "ref" | "copy-ref" | "org-store-link" => .copyRef
+  | "block-refs" | "references" => .blockRefs
   | "schedule" | "sched" | "org-schedule" => .plan .scheduled arg
   | "deadline" | "org-deadline" => .plan .deadline arg
   | _ => .unknown raw

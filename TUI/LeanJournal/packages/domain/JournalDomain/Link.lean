@@ -1,6 +1,8 @@
 import JournalDomain.Text
+import JournalDomain.Uuid
 
-/-! Page references inside Org text: `[[Page]]`, `[[Page][label]]` and `#tag`. -/
+/-! References inside Org text: pages (`[[Page]]`, `[[Page][label]]`, `#tag`) and blocks
+(`((uuid))`, naming the `:id:` property of the block referred to). -/
 
 namespace JournalDomain
 
@@ -69,6 +71,28 @@ def refs (text : String) : List String :=
       | .ref _ target => if acc.any (·.toLower == target.toLower) then acc else acc ++ [target]
       | .plain _ => acc)
     []
+
+/-- Read `uuid))`, the rest of a block reference after its opening `((`: the id and what
+follows the closing parentheses. -/
+def blockRef? (rest : List Char) : Option (String × List Char) :=
+  let id := rest.take 36
+  if Uuid.isUuid id && (rest.drop 36).take 2 == [')', ')'] then
+    some (String.ofList id, rest.drop 38)
+  else none
+
+private def scanBlockRefs : List Char → List String
+  | [] => []
+  | c :: rest =>
+    if c == '(' && rest.head? == some '(' then
+      match blockRef? (rest.drop 1) with
+      | some (id, _) => id :: scanBlockRefs rest
+      | none => scanBlockRefs rest
+    else scanBlockRefs rest
+
+/-- Ids of the blocks `text` refers to with `((uuid))`, without duplicates (ignoring case). -/
+def blockRefs (text : String) : List String :=
+  (scanBlockRefs text.toList).foldl
+    (fun acc id => if acc.any (·.toLower == id.toLower) then acc else acc ++ [id]) []
 
 end Link
 

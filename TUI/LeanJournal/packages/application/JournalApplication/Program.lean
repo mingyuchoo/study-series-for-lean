@@ -50,7 +50,8 @@ def start (ports : Ports m) (keymap : Keymap := .helix) (graph : String := "") :
   let viewport ← ports.viewport
   let today ← ports.today
   let files ← ports.readGraph
-  return Session.initial viewport keymap today files graph
+  let seed ← ports.entropy
+  return { Session.initial viewport keymap today files graph with seed := seed }
 
 /-- Load the graph and run a session until it halts. -/
 def run (ports : Ports m) (keymap : Keymap := .helix) (graph : String := "") : m Unit := do

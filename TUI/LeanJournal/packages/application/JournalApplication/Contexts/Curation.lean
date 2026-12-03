@@ -19,6 +19,7 @@ inductive Report where
   | folded (label : String)
   | unfolded (label : String)
   | planned (kind : Planning) (date : Option Date)
+  | identified (label : String)
   | added (label : String)
   | updated (label : String)
   | undone
@@ -50,6 +51,7 @@ def Report.describe : Report → String
   | .unfolded label => s!"Unfolded: {label}"
   | .planned kind (some date) => s!"{kind.keyword}: {date.stamp}"
   | .planned kind none => s!"Removed {kind.keyword}"
+  | .identified label => s!"Assigned an id: {label}"
   | .added label => s!"Added: {label}"
   | .updated label => s!"Updated: {label}"
   | .undone => "Undone"
@@ -150,6 +152,12 @@ def fold (c : Curation ω τ ρ) : Curation ω τ ρ × Report :=
 def plan (kind : Planning) (date : Option Date) (c : Curation ω τ ρ) : Curation ω τ ρ × Report :=
   match Outliner.amend (·.plan kind date) c.outline with
   | some (_, changed) => (c.commit changed, .planned kind date)
+  | none => (c, .nothingSelected)
+
+/-- Give the focused block the `:id:` property `id`, so that it can be referred to. -/
+def identify (id : String) (c : Curation ω τ ρ) : Curation ω τ ρ × Report :=
+  match Outliner.amend (·.withId id) c.outline with
+  | some (block, changed) => (c.commit changed, .identified (blockLabel block))
   | none => (c, .nothingSelected)
 
 /-- Finish an in-place edit: `changed` becomes the outline and `origin`, the outline as

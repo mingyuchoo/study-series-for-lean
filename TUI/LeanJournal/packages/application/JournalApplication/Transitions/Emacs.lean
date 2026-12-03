@@ -49,9 +49,12 @@ private def onCtrlC (s : Session) : Key → AppState
   | .ctrl 'd' => s.openCommand "deadline "
   | .ctrl 'o' => s.follow
   | .ctrl 'b' | .char 'b' => s.showBacklinks
+  | .char 'l' => s.copyRef
+  | .char 'r' => s.showBlockRefs
   | .ctrl 'p' => s.journalStep false
   | .ctrl 'n' => s.journalStep true
   | .char 'j' => s.goToday
+  | .char 'f' => s.toggleFeed
   | .char 'm' => s.switchKeymap .helix
   | .char '?' | .char 'h' => s.openHelp "Showing Emacs keybinding help"
   | .ctrl 'g' | .esc => s.say "Quit (C-g)"
@@ -92,7 +95,7 @@ private def onList (s : Session) : Key → AppState
       "C-x-  [C-s:save  s:save all  C-f:find page  b:pages  u:undo  a:add  e:edit  C-c:quit]"
   | .ctrl 'c' =>
     (s.enter (.emacs (.list .ctrlC))).say
-      "C-c-  [C-t:todo C-a:add C-e:edit C-s:sched C-d:deadline C-o:follow b:backlinks a:agenda]"
+      "C-c-  [C-t:todo C-a:add C-e:edit C-s:sched C-o:follow b:backlinks a:agenda l:copy ref r:refs]"
   | .esc =>
     (s.enter (.emacs (.list .esc))).say
       "ESC-  [x:M-x  <:first  >:last  v:pgup  w:copy  e:edit  p/n:move  f/b:indent  ,:back]"

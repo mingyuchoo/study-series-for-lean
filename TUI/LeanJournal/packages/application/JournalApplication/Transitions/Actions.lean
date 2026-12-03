@@ -12,7 +12,8 @@ namespace Session
 
 /-! ### Moving around the page -/
 
-def move (s : Session) (down : Bool) (count : Nat) : Session :=
+/-- Move the cursor within the page. (`move`, below, also crosses days in the feed.) -/
+private def moveWithin (s : Session) (down : Bool) (count : Nat) : Session :=
   s.moveSelection (·.moveBy down count)
 
 def selectFirst (s : Session) : Session :=
@@ -121,6 +122,18 @@ def openHit (s : Session) (hit : Hit) : Session :=
   | some idx => (opened.selectAt idx).say s!"Opened {hit.page.title}"
   | none => opened
 
+/-- Move the cursor by `count` visible blocks. In the journal feed, a move that is stuck at
+the edge of a day carries on into the neighbouring day. -/
+def move (s : Session) (down : Bool) (count : Nat) : Session :=
+  let moved := s.moveWithin down count
+  if moved.board.selected != s.board.selected then moved
+  else
+    match s.feedNeighbour? down with
+    | some date =>
+      let opened := s.openPage (.journal date) false
+      if down then opened else opened.moveSelection Board.selectLast
+    | none => moved
+
 def goBack (s : Session) : Session :=
   match s.trail with
   | [] => s.say "No previous page"
@@ -134,6 +147,14 @@ def journalStep (s : Session) (forward : Bool) : Session :=
   match s.current with
   | .journal date => s.openPage (.journal (if forward then date.next else date.prev))
   | .named _ => s.goToday
+
+/-- Turn the journal feed on (going to today's journal from a named page) or off. -/
+def toggleFeed (s : Session) : Session :=
+  if s.feed then ({ s with feed := false } : Session).say "Journal feed off"
+  else
+    let fed : Session := { s with feed := true }
+    (if s.current.isJournal then fed else fed.goToday).say
+      "Journal feed on — moving past the edge of a day enters the next one"
 
 def withResults (s : Session) (results : Results) : Session :=
   { s with lens := .results results }
@@ -158,15 +179,61 @@ def search (s : Session) (query : String) : Session :=
   if query.isEmpty then s.say "Search for what? (search <text>)"
   else s.showResults (Inquiry.search s.sync.library query)
 
-/-- Follow the link in the selected block; several links are offered as a list. -/
+/-- Follow the link or block reference in the selected block; several are offered as a list. -/
 def follow (s : Session) : Session :=
   match s.board.focused? with
   | none => s.say "No block selected"
   | some block =>
-    match Link.refs block.fullText with
-    | [] => s.say "No [[link]] or #tag in this block"
-    | [name] => s.openPage (PageId.ofTitle name)
-    | _ => s.showResults (Inquiry.links block)
+    let results := Inquiry.links s.sync.library block
+    match results.hits.toList with
+    | [] =>
+      if (Link.blockRefs block.fullText).isEmpty then
+        s.say "No [[link]], #tag or ((block ref)) in this block"
+      else s.say "The referenced block is not in the graph"
+    | [hit] =>
+      match hit.block with
+      | some _ => s.openHit hit
+      | none => s.openPage hit.page
+    | _ => s.showResults results
+
+/-! ### Block references -/
+
+/-- An id no block of the graph carries yet, and the seed for the next one. -/
+private def freshId (library : Library) : Nat → Nat → String × Nat
+  | 0, seed => Uuid.generate seed
+  | fuel + 1, seed =>
+    let (id, next) := Uuid.generate seed
+    if (library.findBlock? id).isSome then freshId library fuel next else (id, next)
+
+/-- Put `((id))` for the selected block into the kill ring, to be yanked into a block that
+is being edited. A block without an `:id:` property is given one first (undoable). -/
+def copyRef (s : Session) : Session :=
+  match s.board.focused? with
+  | none => s.say "No block selected"
+  | some block =>
+    let (id, tagged) :=
+      match block.id? with
+      | some id => (id, s)
+      | none =>
+        let (id, seed) := freshId s.sync.library 8 s.seed
+        (id, ({ s with seed := seed } : Session).curate (Curation.identify id))
+    if !Uuid.isUuid id.toList then s.say s!"Cannot refer to this block: its id ({id}) is not a UUID"
+    else
+      let paste :=
+        match s.keymap with
+        | .helix => "C-r"
+        | .emacs => "C-y"
+      ({ tagged with killRing := Register.store s!"(({id}))" tagged.killRing } : Session).say
+        s!"Copied (({id})) — {paste} pastes it while editing a block"
+
+/-- List the blocks that refer to the selected block. -/
+def showBlockRefs (s : Session) : Session :=
+  match s.board.focused? with
+  | none => s.say "No block selected"
+  | some block =>
+    match block.id? with
+    | some id => s.showResults (Inquiry.blockRefs s.sync.library id)
+    | none => s.say "References to block: nothing found (the block has no id yet)"
 
 /-! ### Saving and quitting -/
 
@@ -251,6 +318,7 @@ def execute (s : Session) (command : Command) : AppState :=
   | .add none => base.startInsert true "New block — Enter: save and continue below"
   | .add (some text) => base.curate (Curation.append text)
   | .today => base.goToday
+  | .feed => base.toggleFeed
   | .journalStep forward => base.journalStep forward
   | .back => base.goBack
   | .page none => base.showPages
@@ -259,6 +327,8 @@ def execute (s : Session) (command : Command) : AppState :=
   | .backlinks => base.showBacklinks
   | .agenda => base.showAgenda
   | .follow => base.follow
+  | .copyRef => base.copyRef
+  | .blockRefs => base.showBlockRefs
   | .plan kind raw =>
     if ["none", "clear", "off", "-"].contains (Text.trim raw).toLower then
       base.curate (Curation.plan kind none)

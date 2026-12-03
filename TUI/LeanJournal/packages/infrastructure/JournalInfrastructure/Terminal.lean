@@ -69,6 +69,7 @@ def ports (view : Session → Frame) (root : System.FilePath) : Ports IO where
   present session := Tty.writeFlush (Ansi.interactive (view session))
   clear := Tty.writeFlush Ansi.clearScreen
   today := Storage.today
+  entropy := Storage.entropy
   readGraph := Storage.readGraph root
   writeFile := Storage.writeFile root
 

@@ -32,6 +32,20 @@ def sampleFiles : List (String × String) :=
     ("pages/Groceries.org", "#+TITLE: Groceries\n* list\n** milk\n"),
     ("pages/Lean.org", "* A theorem prover\n"), ("notes/ignored.org", "* not part of the graph\n")]
 
+/-- The id of the block the reference graph refers to. -/
+def targetId : String :=
+  "11111111-2222-4333-8444-555555555555"
+
+/-- A graph with a block reference: the journal refers to a block of the page `Ideas`. -/
+def refFiles : List (String × String) :=
+  [("journals/2026_12_03.org",
+      s!"* see (({targetId})) today\n* plain\n* lost ((00000000-0000-4000-8000-000000000000))\n"),
+    ("pages/Ideas.org", s!"* first\n** TODO target *idea*\n:PROPERTIES:\n:id: {targetId}\n:END:\n")]
+
+/-- A fresh running application on today's journal of the reference graph. -/
+def startRefs (keymap : Keymap) : AppState :=
+  .running (Session.initial { rows := 24, cols := 80 } keymap today refFiles "test")
+
 /-- A fresh running application on today's journal of the sample graph. -/
 def start (keymap : Keymap) (rows : Nat := 24) (cols : Nat := 80) : AppState :=
   .running (Session.initial { rows := rows, cols := cols } keymap today sampleFiles "test")

@@ -29,6 +29,8 @@ structure Ports (m : Type → Type) where
   clear : m Unit
   /-- Today's date in the local time zone. -/
   today : m Date
+  /-- Random bits (128 of them) to derive new block ids from. -/
+  entropy : m Nat
   /-- Every `.org` file of the graph as `(graph-relative path, text)`. -/
   readGraph : m (List (String × String))
   /-- Write `text` to a graph-relative path; returns an error message on failure. -/

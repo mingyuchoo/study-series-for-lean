@@ -58,6 +58,15 @@ def agenda (library : Library) (today : Date) : Results :=
         else none).toList
   { title := "Agenda", hits := ((entries.mergeSort fun a b => a.1 ≤ b.1).map (·.2)).toArray }
 
+/-- Days of the journal feed, newest first: every journal with content, and `extra`. -/
+def journalDays (library : Library) (extra : List Date) : List Date :=
+  let stored :=
+    library.docs.toList.filterMap fun doc =>
+      match doc.id with
+      | .journal date => if doc.isPresent then some date else none
+      | .named _ => none
+  (extra ++ stored).eraseDups.mergeSort fun a b => a.toNat ≥ b.toNat
+
 /-- Index of the graph: journals (newest first), then named pages in alphabetical order. -/
 def pages (library : Library) : Results :=
   let docs := library.docs.toList.filter Document.isPresent
@@ -77,11 +86,24 @@ def pages (library : Library) : Results :=
     named.map fun doc => { page := doc.id, text := s!"Page     {doc.id.title}{flag doc}" }
   { title := "Pages", hits := (journalHits ++ namedHits).toArray }
 
-/-- The pages a block links to. -/
-def links (block : Block) : Results :=
-  { title := "Links in block"
+/-- Blocks that refer to the block `id` with `((id))`. -/
+def blockRefs (library : Library) (id : String) : Results :=
+  { title := "References to block"
     hits :=
-      (Link.refs block.fullText).toArray.map fun name =>
-        { page := PageId.ofTitle name, text := name } }
+      (allBlocks library).filterMap fun (doc, idx, block) =>
+        if (Link.blockRefs block.fullText).any (·.toLower == id.toLower) then
+          some (blockHit doc idx s!"{doc.id.title} › {block.headText}")
+        else none }
+
+/-- The pages a block links to, then the blocks it refers to (those found in the graph). -/
+def links (library : Library) (block : Block) : Results :=
+  let text := block.fullText
+  let pageHits : List Hit :=
+    (Link.refs text).map fun name => { page := PageId.ofTitle name, text := name }
+  let blockHits : List Hit :=
+    (Link.blockRefs text).filterMap fun id =>
+      (library.findBlock? id).map fun (doc, idx, target) =>
+        blockHit doc idx s!"{doc.id.title} › {target.headText}"
+  { title := "Links in block", hits := (pageHits ++ blockHits).toArray }
 
 end JournalApplication.Inquiry

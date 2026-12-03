@@ -16,6 +16,14 @@ def today : IO Date := do
   let packed := (← localDatePacked).toNat
   return { year := packed >>> 16, month := (packed >>> 8) % 256, day := packed % 256 }
 
+/-- 128 random bits from the operating system (the clock, should that fail). -/
+def entropy : IO Nat := do
+  try
+    let bytes ← IO.getRandomBytes 16
+    return bytes.foldl (fun acc byte => acc * 256 + byte.toNat) 0
+  catch _ =>
+    IO.monoNanosNow
+
 /-- Every readable `.org` file under `journals/` and `pages/`, as
 `(graph-relative path, text)`. Missing directories simply contribute nothing. -/
 def readGraph (root : System.FilePath) : IO (List (String × String)) := do

@@ -72,10 +72,10 @@ private def helpLinesFor : Keymap → Array String
       "  x or t                    Cycle TODO → DOING → DONE → none",
       "  d / Alt+d   y   p / P     Delete (yank) / delete; yank; paste below / above",
       "  Alt+k / Alt+j   u / U     Move subtree up / down; undo / redo",
-      "  Enter or gd     C-o       Follow [[link]] or #tag; go back",
-      "  [ / ]    gt     gp        Previous / next day; today; open page by name",
-      "  / or SPC f   gr or SPC b  Search the graph; backlinks to this page",
-      "  SPC a    SPC p            Agenda (open tasks); page index",
+      "  Enter or gd     C-o       Follow [[link]], #tag or ((block ref)); go back",
+      "  [ / ]  gt  gp  SPC j      Previous / next day; today; open page; journal feed",
+      "  /   gr   SPC a   SPC p    Search; backlinks; agenda (open tasks); page index",
+      "  Y / gR                    Copy ((ref)) (paste: C-r); refs to this block",
       "  SPC s / SPC d             SCHEDULED / DEADLINE (2026-12-24, today, +3, none)",
       "  :w :wa :wq :q :q!         Save page / all; save & quit; quit; discard & quit",
       "  :page <name>  :reload     Open or create a page; re-read files from disk",
@@ -90,13 +90,13 @@ private def helpLinesFor : Keymap → Array String
       "  C-c C-t or Space          Cycle TODO → DOING → DONE → none (org-todo)",
       "  C-k   M-w   C-y           Kill subtree; copy; yank below",
       "  M-p / M-n   C-/ or C-x u  Move subtree up / down; undo  (M-x redo)",
-      "  Enter or C-c C-o   M-,    Follow [[link]] or #tag; go back",
-      "  C-c C-p / C-c C-n  C-c j  Previous / next day; today",
+      "  Enter or C-c C-o   M-,    Follow [[link]], #tag or ((block ref)); go back",
+      "  C-c C-p/C-n  C-c j  C-c f Previous / next day; today; journal feed",
       "  C-s   C-c b   C-c a       Search the graph; backlinks; agenda",
       "  C-x C-f   C-x b           Open page by name; page index",
       "  C-c C-s / C-c C-d         SCHEDULED / DEADLINE (2026-12-24, today, +3, none)",
-      "  C-x C-s   C-x s           Save page; save all pages",
-      "  C-x C-c   M-x quit!       Quit; discard changes and quit   (M-x reload)",
+      "  C-c l / C-c r             Copy ((ref)) (paste: C-y); refs to this block",
+      "  C-x C-s / C-x s  C-x C-c  Save page / all; quit (M-x quit!, M-x reload)",
       "  C-c m  M-x helix-mode     Switch keymap"]
 
 private def emptyHintFor : Keymap → String
@@ -148,6 +148,7 @@ private def toneStyle : Tone → Style
   | .code => { fg := some .green }
   | .verbatim => { fg := some .yellow }
   | .pageRef => { fg := some .cyan, underline := true }
+  | .blockRef => { fg := some .cyan, italic := true, underline := true }
   | .link => { fg := some .brightBlue, underline := true }
   | .timestamp => { fg := some .magenta }
   | .priority => { fg := some .red, bold := true }
@@ -179,6 +180,21 @@ private def toneText (run : Inline) : String :=
   | .rule => ruleText run.text
   | _ => sanitize run.text
 
+/-- Looks up what a block reference is shown as, by the id it names. -/
+private abbrev Resolver :=
+  String → Option String
+
+/-- A block reference shows the text of the block it names; one that names no block of
+the graph is shown as written, muted. Other runs are left alone. -/
+private def resolveRun (resolve : Resolver) (run : Inline) : Inline :=
+  if run.tone == .blockRef then
+    match resolve run.text with
+    | some text => { run with text := text }
+    | none =>
+      { run with
+        text := s!"(({run.text}))", tone := .aux }
+  else run
+
 /-- An inline run drawn on top of `base`. -/
 private def inlineSpan (base : Style) (run : Inline) : Span :=
   let tone := toneStyle run.tone
@@ -192,16 +208,17 @@ private def inlineSpan (base : Style) (run : Inline) : Span :=
         strike := base.strike || run.strike } }
 
 /-- Heading text with Org markup applied. A finished heading stays muted throughout. -/
-private def titleSpans (text : String) (base : Style) (muted : Bool) : List Span :=
+private def titleSpans (resolve : Resolver) (text : String) (base : Style) (muted : Bool) :
+    List Span :=
   (Markup.title text).map fun run =>
-    let span := inlineSpan base run
+    let span := inlineSpan base (resolveRun resolve run)
     if muted then { span with style := { span.style with fg := base.fg } } else span
 
 /-- One body line with Org markup applied; quoted lines get a bar in the margin. -/
-private def bodySpans (line : BodyLine) : List Span :=
+private def bodySpans (resolve : Resolver) (line : BodyLine) : List Span :=
   let margin : List Span :=
     if line.role == .quote then [{ text := "┃ ", style := mutedStyle }] else []
-  margin ++ line.spans.map (inlineSpan {})
+  margin ++ line.spans.map fun run => inlineSpan {} (resolveRun resolve run)
 
 /-- A row of the main area before it is boxed: its spans and the style of its padding. -/
 private abbrev Row :=
@@ -213,8 +230,8 @@ private def highlight (row : Row) : Row :=
 
 /-- Rows for one block: the heading (or the draft, while it is being edited) followed by
 its visible body lines. -/
-private def blockRows (page : Page) (idx : Nat) (block : Block) (selected : Bool)
-    (editing : Option Prompt) (innerWidth : Nat) : List Row :=
+private def blockRows (resolve : Resolver) (page : Page) (idx : Nat) (block : Block)
+    (selected : Bool) (editing : Option Prompt) (innerWidth : Nat) : List Row :=
   let indent := repeatStr "  " (block.level - 1)
   let tint := levelColor block.level
   let bullet :=
@@ -231,11 +248,11 @@ private def blockRows (page : Page) (idx : Nat) (block : Block) (selected : Bool
         match block.marker with
         | some m => [{ text := m.label ++ " ", style := markerStyle m }]
         | none => []
-      let row : Row := (lead :: marker ++ titleSpans block.title titleStyle done, {})
+      let row : Row := (lead :: marker ++ titleSpans resolve block.title titleStyle done, {})
       if selected then highlight row else row
   let body : List Row :=
     (Markup.body block.displayBody).map fun line =>
-      ({ text := " " ++ indent ++ "  " } :: bodySpans line, {})
+      ({ text := " " ++ indent ++ "  " } :: bodySpans resolve line, {})
   head :: body
 
 /-- Pick the `slots` rows to show so that the rows in `[focusStart, focusEnd)` are in view. -/
@@ -247,6 +264,8 @@ private def outlineRows (s : Session) (innerWidth slots : Nat) : Array Row :=
   Id.run do
     let page := s.board.page
     let editing := s.dialogue.prompt?.filter Prompt.isInline
+    let library := s.sync.library
+    let resolve : Resolver := library.refText?
     let mut rows : Array Row := #[]
     let mut focusStart := 0
     let mut focusEnd := 0
@@ -255,9 +274,53 @@ private def outlineRows (s : Session) (innerWidth slots : Nat) : Array Row :=
         let selected := idx == s.board.selected
         if selected then
           focusStart := rows.size
-        rows := rows ++ (blockRows page idx block selected editing innerWidth).toArray
+        rows := rows ++ (blockRows resolve page idx block selected editing innerWidth).toArray
         if selected then
           focusEnd := rows.size
+    return window rows focusStart focusEnd slots
+
+/-- The line that opens a day of the journal feed. -/
+private def dayHeader (date : Date) (dirty : Bool) : Row :=
+  let modified := if dirty then " [+]" else ""
+  ([{ text := s!" {date.title} ({date.weekdayName}){modified}",
+      style := { fg := some .brightWhite, bold := true } }],
+    {})
+
+/-- The journal feed from `date`, the day on the board, downwards: each day under its
+header, older days following. Only as many days as it takes to fill the screen are laid out. -/
+private def feedRows (s : Session) (date : Date) (innerWidth slots : Nat) : Array Row :=
+  Id.run do
+    let editing := s.dialogue.prompt?.filter Prompt.isInline
+    let library := s.sync.library
+    let resolve : Resolver := library.refText?
+    let mut rows : Array Row := #[]
+    let mut focusStart := 0
+    let mut focusEnd := 0
+    for day in s.feedDays.filter (·.toNat ≤ date.toNat) do
+      let onBoard := day.toNat == date.toNat
+      if !onBoard && rows.size ≥ focusEnd + slots then
+        break
+      let doc := library.get (.journal day)
+      let page := if onBoard then s.board.page else doc.page
+      if !onBoard then
+        rows := rows.push ([], {})
+      rows := rows.push (dayHeader day doc.dirty)
+      if page.blocks.isEmpty then
+        let hint := if onBoard then emptyHintFor s.keymap else "  (No blocks)"
+        rows := rows.push ([{ text := hint, style := mutedStyle }], {})
+        if onBoard then
+          focusEnd := rows.size
+      for idx in page.visible do
+        if let some block := page.get? idx then
+          let selected := onBoard && idx == s.board.selected
+          if selected then
+            focusStart := rows.size
+          rows :=
+            rows ++
+              (blockRows resolve page idx block selected (if onBoard then editing else none)
+                  innerWidth).toArray
+          if selected then
+            focusEnd := rows.size
     return window rows focusStart focusEnd slots
 
 private def resultRows (results : Results) (slots : Nat) : Array Row :=
@@ -281,9 +344,11 @@ private def bodyLines (s : Session) (innerWidth slots : Nat) : Array Line :=
       match s.lens with
       | .results results => resultRows results slots
       | .outline =>
-        if s.board.page.blocks.isEmpty then
-          #[([{ text := emptyHintFor s.keymap, style := mutedStyle }], {})]
-        else outlineRows s innerWidth slots
+        if let some date := s.feedDate? then feedRows s date innerWidth slots
+        else
+          if s.board.page.blocks.isEmpty then
+            #[([{ text := emptyHintFor s.keymap, style := mutedStyle }], {})]
+          else outlineRows s innerWidth slots
   (Array.range slots).map fun offset =>
     match rows[offset]? with
     | some (spans, pad) => boxLine innerWidth spans pad
@@ -293,7 +358,9 @@ private def summary (s : Session) : String :=
   let doc := s.document
   let name :=
     match s.current with
-    | .journal date => s!"Journal: {date.title} ({date.weekdayName})"
+    | .journal date =>
+      let label := if s.feed then "Journal feed" else "Journal"
+      s!"{label}: {date.title} ({date.weekdayName})"
     | .named name => s!"Page: {name}"
   let modified := if doc.dirty then " [+]" else ""
   let unsaved := s.dirtyDocs.size

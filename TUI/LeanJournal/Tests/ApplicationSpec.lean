@@ -253,6 +253,98 @@ private def emacsSuite : List (IO Bool) :=
       (pageTitle (press (typeText (press em0 [.esc, .char 'x']) "page Lean") [.enter])) "Lean",
     assertEq "Emacs minibuffer M-b/C-k/C-a/C-y reorders words" (headAt minibufEdit 0) "beta alpha"]
 
+private def blockRefSuite : List (IO Bool) :=
+  let hx := startRefs .helix
+  let followed := press hx [.enter]
+  let wentBack := press followed [.ctrl 'o']
+  let lost := press hx [.char 'j', .char 'j', .enter]
+  let references := press followed [.char 'g', .char 'R']
+  let noId := press hx [.char 'j', .char 'g', .char 'R']
+  let copied := press hx [.char 'j', .char 'Y']
+  let newId := (((sess copied).board.page.get? 1).bind Block.id?).getD ""
+  let copiedAgain := press copied [.char 'Y']
+  let pasted := press copied [.char 'o', .ctrl 'r', .esc]
+  let pastedFollowed := press pasted [.enter]
+  let pastedRefs := press pasted [.char 'k', .char 'g', .char 'R']
+  let undone := press copied [.char 'u']
+  let existing := press followed [.char 'Y']
+  let em := startRefs .emacs
+  let emPasted :=
+    press em [.ctrl 'n', .ctrl 'c', .char 'l', .ctrl 'c', .ctrl 'a', .ctrl 'y', .esc, .esc]
+  let emRefs := press emPasted [.ctrl 'p', .ctrl 'c', .char 'r']
+  let mixed := press (typeText (press hx [.char 'a']) " [[Ideas]]") [.esc, .enter]
+  [assertEq "Enter follows a ((block ref)) to its page" (pageTitle followed) "Ideas",
+    assertEq "following a block ref selects the block" (selected followed) 1,
+    assertEq "C-o returns from a followed block ref" (pageTitle wentBack) "Dec 3rd, 2026",
+    assertEq "a reference to a missing block is reported" (sess lost).status
+      "The referenced block is not in the graph",
+    assertEq "a missing block does not leave the page" (pageTitle lost) "Dec 3rd, 2026",
+    assertEq "gR lists the blocks referring to the selected block" (hitTexts references)
+      [s!"Dec 3rd, 2026 › see (({targetId})) today"],
+    assertEq "gR on a block without an id finds nothing" (hitTexts noId) [],
+    assertTrue "Y gives the block a UUID" (Uuid.isUuid newId.toList),
+    assertEq "Y writes the id as a Logseq property" (bodyAt copied 1)
+      [":PROPERTIES:", s!":id: {newId}", ":END:"],
+    assertEq "Y puts the reference into the kill ring" (sess copied).killRing.text s!"(({newId}))",
+    assertTrue "assigning an id is a change to the file" (isDirty copied),
+    assertEq "Y on a block with an id keeps that id" (bodyAt copiedAgain 1) (bodyAt copied 1),
+    assertEq "C-r pastes the reference into a new block" (headAt pasted 2) s!"(({newId}))",
+    assertEq "the pasted reference leads back to the block" (selected pastedFollowed) 1,
+    assertEq "the block now lists its reference" (hitTexts pastedRefs)
+      [s!"Dec 3rd, 2026 › (({newId}))"],
+    assertEq "u removes the assigned id again" (bodyAt undone 1) [],
+    assertEq "Y reuses an id read from the file" (sess existing).killRing.text s!"(({targetId}))",
+    assertTrue "copying an existing id changes nothing" !(isDirty existing),
+    assertEq "Emacs C-c l then C-y pastes the reference" (headAt emPasted 2)
+      ("((" ++ ((((sess emPasted).board.page.get? 1).bind Block.id?).getD "") ++ "))"),
+    assertEq "Emacs C-c r lists the references" (hitTexts emRefs).length 1,
+    assertEq "a block with a link and a block ref offers both" (hitTexts mixed)
+      ["Ideas", "Ideas › TODO target *idea*"],
+    assertEq "Command.parse ref" (Command.parse "ref") Command.copyRef,
+    assertEq "Command.parse block-refs" (Command.parse "block-refs") Command.blockRefs]
+
+private def feedSuite : List (IO Bool) :=
+  let feed := hx0
+  let off := press hx0 [.char ' ', .char 'j']
+  let atEnd := press feed [.char 'g', .char 'e']
+  let crossed := press atEnd [.char 'j']
+  let crossedBack := press crossed [.char 'k']
+  let pastOldest := press crossed [.char 'j']
+  let noFeedEnd := press off [.char 'g', .char 'e', .char 'j']
+  let edited := press (press feed [.char 'x', .char 'g', .char 'e']) [.char 'j']
+  let folded :=
+    press (press feed [.char 'j', .char 'z']) [.char 'g', .char 'e', .char 'j', .char 'k']
+  let emptyDay := press feed [.char ']']
+  let fromPage := press (cmd off "page Lean") [.char ' ', .char 'j']
+  let onPage := cmd feed "page Lean"
+  let emCrossed := press em0 [.alt '>', .ctrl 'n']
+  let emOff := press em0 [.ctrl 'c', .char 'f']
+  [assertTrue "the journal feed is on from the start" (sess feed).feed,
+    assertTrue "SPC j turns the feed off" !(sess off).feed,
+    assertTrue "SPC j again turns it back on" (sess (press off [.char ' ', .char 'j'])).feed,
+    assertEq "the feed lists journals newest first" (sess feed).feedDays
+      [⟨2026, 12, 3⟩, ⟨2026, 12, 2⟩],
+    assertEq "the feed includes an empty day while it is on the board" (sess emptyDay).feedDays
+      [⟨2026, 12, 4⟩, ⟨2026, 12, 3⟩, ⟨2026, 12, 2⟩],
+    assertEq "j past the last block enters the older day" (pageTitle crossed) "Dec 2nd, 2026",
+    assertEq "entering an older day selects its first block" (selected crossed) 0,
+    assertEq "crossing days leaves no trail" (sess crossed).trail [],
+    assertEq "k past the first block returns to the newer day" (pageTitle crossedBack)
+      "Dec 3rd, 2026",
+    assertEq "entering a newer day selects its last block" (selected crossedBack) 4,
+    assertEq "j on the oldest day stays there" (pageTitle pastOldest) "Dec 2nd, 2026",
+    assertEq "k on today stays there" (pageTitle (press feed [.char 'k'])) "Dec 3rd, 2026",
+    assertEq "without the feed, j stays on the day" (pageTitle noFeedEnd) "Dec 3rd, 2026",
+    assertEq "unsaved changes survive crossing days" (sess edited).dirtyDocs.size 1,
+    assertEq "entering a newer day lands on a visible block" (selected folded) 4,
+    assertEq "j on an empty day enters the day below" (pageTitle (press emptyDay [.char 'j']))
+      "Dec 3rd, 2026",
+    assertEq "turning the feed on from a page goes to today" (pageTitle fromPage) "Dec 3rd, 2026",
+    assertTrue "a named page is not part of the feed" (sess onPage).feedDate?.isNone,
+    assertEq "Emacs C-n crosses days" (pageTitle emCrossed) "Dec 2nd, 2026",
+    assertTrue "Emacs C-c f turns the feed off" !(sess emOff).feed,
+    assertEq "Command.parse feed" (Command.parse "feed") Command.feed]
+
 private def machineSuite : List (IO Bool) :=
   let hxHelp := press hx0 [.char '?']
   let hxHelpSwitched := press hxHelp [.tab]
@@ -313,6 +405,7 @@ private def scriptedPorts (viewport : Viewport) : Ports (StateM Script) where
         presented := script.presented + 1, last := some session }
   clear := modify fun script => { script with cleared := script.cleared + 1 }
   today := pure today
+  entropy := pure 7
   readGraph := pure sampleFiles
   writeFile path text :=
     modifyGet fun script => (none, { script with written := script.written ++ [(path, text)] })
@@ -341,6 +434,8 @@ private def programSuite : List (IO Bool) :=
     assertEq "Program halts after :wq succeeded" wrote.signals.length 1]
 
 def suite : List (IO Bool) :=
-  outlineSuite ++ graphSuite ++ savingSuite ++ emacsSuite ++ machineSuite ++ programSuite
+  outlineSuite ++ graphSuite ++ savingSuite ++ emacsSuite ++ blockRefSuite ++ feedSuite ++
+    machineSuite ++
+    programSuite
 
 end Tests.ApplicationSpec

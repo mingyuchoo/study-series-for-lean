@@ -89,6 +89,10 @@ def prevSibling? (p : Page) (idx : Nat) : Option Nat :=
         return some j
     return none
 
+/-- Index of the block whose `:id:` property is `id` (ignoring case). -/
+def findId? (p : Page) (id : String) : Option Nat :=
+  p.blocks.findIdx? fun block => block.id?.any (·.toLower == id.toLower)
+
 /-- Count blocks whose workflow keyword is still open. -/
 def openCount (p : Page) : Nat :=
   p.blocks.foldl (fun acc block => if block.isOpen then acc + 1 else acc) 0
