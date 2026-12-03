@@ -57,7 +57,7 @@ private def helixPending : HelixPending → String
   | .goto =>
     "g-  [g:first  e:last  t:today  p:page  d:follow  r:backlinks  R:block refs  Esc:cancel]"
   | .space =>
-    "SPC-  [w:save W:all f:search b:backlinks a:agenda p:pages j:feed s:sched d:deadline k:keymap q:quit]"
+    "SPC-  [w:save W:all f:search b:backlinks a:agenda p:pages j:feed c:calendar s:sched d:deadline k:keymap q:quit]"
 
 /-- The hint shown while an Emacs prefix key waits for the rest of its chord. -/
 private def emacsPending : EmacsPrefix → String
@@ -163,6 +163,8 @@ def notice (keymap : Keymap) : Notice → String
   | .noPreviousPage => "No previous page"
   | .feedOn => "Journal feed on — moving past the edge of a day enters the next one"
   | .feedOff => "Journal feed off"
+  | .calendarOn => "Calendar on — days with a journal are bright (needs a terminal 72 columns wide)"
+  | .calendarOff => "Calendar off"
   | .found list count => s!"{listing list}: {count} result(s) — Enter opens, q closes"
   | .nothingFound list => s!"{listing list}: nothing found"
   | .searchNeedsQuery => "Search for what? (search <text>)"

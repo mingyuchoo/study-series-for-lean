@@ -60,6 +60,8 @@ inductive Notice where
   | noPreviousPage
   | feedOn
   | feedOff
+  | calendarOn
+  | calendarOff
   -- Looking things up
   | found (listing : Listing) (count : Nat)
   | nothingFound (listing : Listing)

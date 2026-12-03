@@ -60,7 +60,42 @@ def suite : List (IO Bool) :=
   let linesFeedEmpty := linesOf (press feed [.char ']'])
   let linesFeedEdited :=
     linesOf (press feed [.char 'x', .char 'g', .char 'e', .char 'j', .char 'k'])
-  [assertTrue "feed shows the day on the board under its date"
+  let linesNoCalendar := linesOf (press hx0 [.char ' ', .char 'c'])
+  let linesCalendarPage := linesOf (cmd hx0 "page Lean")
+  let linesCalendarEdited := linesOf (press hx0 [.char 'x'])
+  let linesCalendarNext := linesOf (cmd hx0 "page 2027-01-01")
+  [assertTrue "calendar shows the month of the day on the board"
+      (showsText lines80x24 "Dec 2026" && showsText lines80x24 "│ Su Mo Tu We Th Fr Sa │"),
+    assertTrue "calendar lays the days out in weeks from Sunday"
+      (showsText lines80x24 "│        1  2  3  4  5 │" &&
+        showsText lines80x24 "│ 27 28 29 30 31       │"),
+    assertEq "calendar draws a day with a journal bright and bold"
+      ((styleOf lines80x24 " 2").map fun style => (style.fg, style.bold))
+      (some (some .brightWhite, true)),
+    assertEq "calendar dims a day without a journal"
+      ((styleOf lines80x24 " 4").map fun style => (style.fg, style.bold))
+      (some (some .brightBlack, false)),
+    assertEq "calendar underlines today and reverses the day on the board"
+      ((styleOf lines80x24 " 3").map fun style => (style.underline, style.reverse))
+      (some (true, true)),
+    assertEq "calendar marks a day with unsaved changes"
+      ((styleOf linesCalendarEdited " 3").bind (·.fg)) (some .yellow),
+    assertEq "calendar on a named page shows today's month with no day on the board"
+      ((styleOf linesCalendarPage " 3").map fun style => (style.underline, style.reverse))
+      (some (true, false)),
+    assertTrue "calendar follows the board to another month"
+      (showsText linesCalendarNext "Jan 2027" &&
+        showsText linesCalendarNext "│                 1  2 │"),
+    assertTrue "calendar joins the separators around it"
+      (showsText lines80x24 "─┬─" && showsText lines80x24 "─┴─"),
+    assertTrue "SPC c hides the calendar"
+      (!(showsText linesNoCalendar "Su Mo Tu") && !(showsText linesNoCalendar "┬")),
+    assertTrue "calendar is hidden on a narrow terminal and under the help overlay"
+      (!(showsText linesMarkup "Su Mo Tu") && !(showsText linesHelp "Su Mo Tu")),
+    assertTrue "calendar stays beside a result list and the command prompt"
+      (showsText linesResults "Su Mo Tu" && showsText linesCmd "Su Mo Tu"),
+    assertTrue "view keeps its width without the calendar" (allLinesHaveWidth linesNoCalendar 80),
+    assertTrue "feed shows the day on the board under its date"
       (showsText linesFeed "│ Dec 3rd, 2026 (Thu)" &&
         showsText linesFeed "◉ TODO buy milk Groceries"),
     assertTrue "feed shows the older day below"

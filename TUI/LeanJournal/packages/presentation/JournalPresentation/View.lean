@@ -31,6 +31,12 @@ private def boxRow (innerWidth : Nat) (content : String) (style : Style := {}) :
 private def separator (innerWidth : Nat) : Line :=
   [border ("├" ++ repeatStr "─" innerWidth ++ "┤")]
 
+/-- A separator of the box split into a `left` and a `right` column: `joint` is drawn where
+the column divider meets it. Without a right column it is a plain separator. -/
+private def splitSeparator (left right : Nat) (joint : String) : Line :=
+  if right == 0 then separator left
+  else [border ("├" ++ repeatStr "─" left ++ joint ++ repeatStr "─" right ++ "┤")]
+
 private def modeBadge (s : Session) : String :=
   match s.lens, s.dialogue with
   | _, .helix .help | _, .emacs .help => "HELP"
@@ -80,7 +86,7 @@ private def helpLinesFor : Keymap → Array String
       "  SPC s / SPC d             SCHEDULED / DEADLINE (2026-12-24, today, +3, none)",
       "  :w :wa :wq :q :q!         Save page / all; save & quit; quit; discard & quit",
       "  :page <name>  :reload     Open or create a page; re-read files from disk",
-      "  SPC k  :keymap emacs      Switch keymap"]
+      "  SPC k / SPC c             Switch keymap (:keymap emacs) / show or hide the calendar"]
   | .emacs =>
     #["  Emacs keymap (Tab: show the Helix keymap)",
       "  ──────────────────────────────────────────────────────────────────────",
@@ -98,7 +104,7 @@ private def helpLinesFor : Keymap → Array String
       "  C-c C-s / C-c C-d         SCHEDULED / DEADLINE (2026-12-24, today, +3, none)",
       "  C-c l / C-c r             Copy ((ref)) (paste: C-y); refs to this block",
       "  C-x C-s / C-x s  C-x C-c  Save page / all; quit (M-x quit!, M-x reload)",
-      "  C-c m  M-x helix-mode     Switch keymap"]
+      "  C-c m / C-c c             Switch keymap (M-x helix-mode) / show or hide the calendar"]
 
 private def emptyHintFor : Keymap → String
   | .helix => "  (Empty page — press 'o' to write the first block)"
@@ -335,8 +341,9 @@ private def resultRows (results : Results) (slots : Nat) : Array Row :=
       if idx == results.selected then highlight row else row
   window (#[header] ++ hits) (results.selected + 1) (results.selected + 2) slots
 
-/-- The rows between the summary bar and the prompt/status area. -/
-private def bodyLines (s : Session) (innerWidth slots : Nat) : Array Line :=
+/-- The rows between the summary bar and the prompt/status area, each fitted to
+`innerWidth` cells (without the box borders). -/
+private def bodyRows (s : Session) (innerWidth slots : Nat) : Array (List Span) :=
   let rows : Array Row :=
     if s.dialogue.isHelp then
       (helpLinesFor s.keymap).mapIdx fun idx text =>
@@ -354,8 +361,55 @@ private def bodyLines (s : Session) (innerWidth slots : Nat) : Array Line :=
           else outlineRows s innerWidth slots
   (Array.range slots).map fun offset =>
     match rows[offset]? with
-    | some (spans, pad) => boxLine innerWidth spans pad
-    | none => boxRow innerWidth ""
+    | some (spans, pad) => fitSpans spans innerWidth pad
+    | none => fitSpans [] innerWidth
+
+/-! ### The calendar -/
+
+/-- Cells of the calendar column: seven two-digit days, a space between them and one on
+each side. -/
+private def calendarWidth : Nat :=
+  22
+
+/-- Rows the calendar needs: month, weekdays and up to six weeks. -/
+private def calendarHeight : Nat :=
+  8
+
+/-- Whether the calendar is drawn: it is switched on, the help overlay is closed, and the
+terminal leaves room for it beside a usable outline. The height is judged without the
+command prompt, so that opening the prompt does not make the calendar come and go. -/
+private def showsCalendar (s : Session) (innerWidth : Nat) : Bool :=
+  s.calendar && !s.dialogue.isHelp && innerWidth ≥ 70 && s.viewport.bodySlots false ≥ calendarHeight
+
+/-- The month of the day on the board (today's, on a named page). Days with a journal are
+bright and bold (yellow while unsaved), days without one are dim; today is underlined and
+the day on the board is drawn in reverse. -/
+private def calendarRows (s : Session) : Array (List Span) :=
+  let shown := s.calendarDay
+  let library := s.sync.library
+  let journals := s.journalDays
+  let gap : Span := { text := " " }
+  let cell : Option Date → Span
+    | none => { text := "  " }
+    | some day =>
+      let base : Style :=
+        if (library.get (.journal day)).dirty then { fg := some .yellow, bold := true }
+        else if journals.contains day then { fg := some .brightWhite, bold := true } else mutedStyle
+      { text := if day.day < 10 then s!" {day.day}" else toString day.day
+        style :=
+          { base with
+            underline := day == s.today
+            reverse := s.current.isJournal && day == shown } }
+  let title := s!"{shown.monthName} {shown.year}"
+  let lead := (calendarWidth - min calendarWidth title.length) / 2
+  let header : List (List Span) :=
+    [[{ text := repeatStr " " lead },
+        { text := title, style := { fg := some .brightWhite, bold := true } }],
+      [{ text := " Su Mo Tu We Th Fr Sa", style := borderStyle }]]
+  let weeks : List (List Span) :=
+    (Date.monthWeeks shown.year shown.month).map fun week =>
+      week.foldr (fun day acc => gap :: cell day :: acc) []
+  ((header ++ weeks).map fun spans => fitSpans spans calendarWidth).toArray
 
 private def summary (s : Session) : String :=
   let doc := s.document
@@ -402,15 +456,28 @@ def lines (s : Session) : Array Line :=
           border (repeatStr "─" rem ++ "┐")]
     out := out.push topLine
     out := out.push (boxRow innerWidth (summary s) mutedStyle)
-    out := out.push (separator innerWidth)
-    -- Main body: the help overlay, a result list, or the visible part of the outline
-    out := out ++ bodyLines s innerWidth (s.viewport.bodySlots command?.isSome)
+    -- Main body: the help overlay, a result list, or the visible part of the outline,
+    -- with the calendar in a column of its own on the right when there is room
+    let slots := s.viewport.bodySlots command?.isSome
+    let sideWidth := if showsCalendar s innerWidth then calendarWidth else 0
+    let mainWidth := if sideWidth == 0 then innerWidth else innerWidth - sideWidth - 1
+    out := out.push (splitSeparator mainWidth sideWidth "┬")
+    let calendar := if sideWidth == 0 then #[] else calendarRows s
+    out :=
+      out ++
+        (bodyRows s mainWidth slots).mapIdx fun offset spans =>
+          let side : List Span :=
+            if sideWidth == 0 then []
+            else border "│" :: (calendar[offset]?).getD (fitSpans [] sideWidth)
+          [border "│"] ++ spans ++ side ++ [border "│"]
     -- Command line while typing a `:` / `M-x` command
     if let some prompt := command? then
-      out := out.push (separator innerWidth)
+      out := out.push (splitSeparator mainWidth sideWidth "┴")
       out := out.push (commandLine s prompt innerWidth)
+      out := out.push (separator innerWidth)
+    else
+      out := out.push (splitSeparator mainWidth sideWidth "┴")
     -- Status line, help bar, bottom border
-    out := out.push (separator innerWidth)
     out :=
       out.push
         (boxRow innerWidth s!" Status: {sanitize (Wording.notice s.keymap s.notice)}"

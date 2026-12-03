@@ -52,6 +52,7 @@ private def onCtrlC (s : Session) : Key → AppState
   | .ctrl 'n' => s.journalStep true
   | .char 'j' => s.goToday
   | .char 'f' => s.toggleFeed
+  | .char 'c' => s.toggleCalendar
   | .char 'm' => s.switchKeymap .helix
   | .char '?' | .char 'h' => s.openHelp
   | .ctrl 'g' | .esc => s.say .keyboardQuit

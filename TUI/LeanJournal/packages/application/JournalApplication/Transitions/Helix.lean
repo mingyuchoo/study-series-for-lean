@@ -25,6 +25,7 @@ private def onSpace (s : Session) : Key → AppState
   | .char 'a' => s.showAgenda
   | .char 'p' => s.showPages
   | .char 'j' => s.toggleFeed
+  | .char 'c' => s.toggleCalendar
   | .char 's' => s.openCommand "schedule "
   | .char 'd' => s.openCommand "deadline "
   | .char 'k' => s.switchKeymap s.keymap.toggle

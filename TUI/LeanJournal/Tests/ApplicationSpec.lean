@@ -360,7 +360,21 @@ private def feedSuite : List (IO Bool) :=
     assertTrue "a named page is not part of the feed" (sess onPage).feedDate?.isNone,
     assertEq "Emacs C-n crosses days" (pageTitle emCrossed) "Dec 2nd, 2026",
     assertTrue "Emacs C-c f turns the feed off" !(sess emOff).feed,
-    assertEq "Command.parse feed" (Command.parse "feed") Command.feed]
+    assertEq "Command.parse feed" (Command.parse "feed") Command.feed,
+    assertTrue "the calendar is on from the start" (sess hx0).calendar,
+    assertTrue "SPC c hides the calendar" !(sess (press hx0 [.char ' ', .char 'c'])).calendar,
+    assertTrue "SPC c again shows it"
+      (sess (press hx0 [.char ' ', .char 'c', .char ' ', .char 'c'])).calendar,
+    assertTrue "Emacs C-c c hides the calendar" !(sess (press em0 [.ctrl 'c', .char 'c'])).calendar,
+    assertTrue ":calendar hides the calendar" !(sess (cmd hx0 "calendar")).calendar,
+    assertEq "the calendar shows the month of the journal on the board"
+      (sess (press hx0 [.char '['])).calendarDay ⟨2026, 12, 2⟩,
+    assertEq "the calendar shows today's month on a named page"
+      (sess (cmd hx0 "page Lean")).calendarDay today,
+    assertEq "a day counts as a journal once something is written on it"
+      (sess
+          (typeText (press hx0 [.char ']', .char 'o']) "x" |> fun s => press s [.esc])).journalDays
+      [⟨2026, 12, 4⟩, ⟨2026, 12, 3⟩, ⟨2026, 12, 2⟩]]
 
 private def machineSuite : List (IO Bool) :=
   let hxHelp := press hx0 [.char '?']

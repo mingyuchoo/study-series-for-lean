@@ -82,6 +82,11 @@ def toggleFeed (s : Session) : Session :=
     let fed : Session := { s with feed := true }
     (if s.current.isJournal then fed else fed.goToday).say .feedOn
 
+/-- Show or hide the month calendar. -/
+def toggleCalendar (s : Session) : Session :=
+  ({ s with calendar := !s.calendar } : Session).say
+    (if s.calendar then .calendarOff else .calendarOn)
+
 end Session
 
 end JournalApplication

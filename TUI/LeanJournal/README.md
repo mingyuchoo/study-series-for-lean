@@ -25,6 +25,22 @@ Lean 4로 구현한 **Logseq 방식의 아웃라이너 · 일일 저널 TUI**입
 - 커서가 있는 날이 편집 대상입니다. 편집·저장·실행 취소는 평소처럼 그날의 페이지에 적용되고, 실행 취소 기록은 다른 날로 넘어가면 비워집니다.
 - 이름 있는 페이지를 여는 동안에는 피드가 보이지 않고, 저널로 돌아오면 다시 보입니다.
 
+### 달력
+
+본문 오른쪽에 한 달짜리 달력이 보입니다. 보고 있는 저널의 달을 따라가고, 이름 있는 페이지를 여는 동안에는 오늘이 속한 달을 보여줍니다. `Space c`(Helix), `C-c c`(Emacs), `calendar` 커맨드로 끄고 켭니다.
+
+| 표시 | 뜻 |
+| --- | --- |
+| 밝고 굵은 날짜 | 저널이 있는 날 |
+| 흐린 날짜 | 저널이 없는 날 |
+| 노란 날짜 | 저장하지 않은 변경이 있는 날 |
+| 밑줄 | 오늘 |
+| 반전 | 지금 보고 있는 날 |
+
+- 내용이 있는 저널만 "있는 날"로 칩니다(피드와 같은 기준). 아직 저장하지 않았어도 블록을 쓰면 바로 표시됩니다.
+- 터미널이 72칸보다 좁거나 15줄보다 낮으면, 그리고 도움말을 여는 동안에는 달력을 그리지 않습니다.
+- 달력은 보기 전용입니다. 날짜 이동은 `[` / `]`, `C-c C-p` / `C-c C-n`으로 합니다.
+
 ## 파일 형식 (Logseq 호환)
 
 ```text
@@ -144,6 +160,7 @@ pwsh ./scripts/release.ps1
 | Normal | `Space a` / `Space p` / `Space j` | 아젠다 / 페이지 목록 / 저널 피드 켜기·끄기 |
 | Normal | `Space s` / `Space d` | `SCHEDULED` / `DEADLINE` 지정 |
 | Normal | `Space w` / `Space W` / `Space k` / `Space q` | 저장 / 전체 저장 / 키맵 전환 / 종료 |
+| Normal | `Space c` | 달력 켜기·끄기 |
 | Normal | `:` / `?` / `C-c` | 커맨드 / 도움말 / 종료 |
 | Insert | `Enter` / `Esc` / `C-c` | 저장하고 아래에 새 블록 이어 쓰기 / 저장하고 끝내기 / 취소 |
 | Insert | `Tab` / `Shift+Tab` | 편집 중인 블록 들여쓰기 / 내어쓰기 |
@@ -175,6 +192,7 @@ pwsh ./scripts/release.ps1
 | Outline | `C-c C-s` / `C-c C-d` | `SCHEDULED` / `DEADLINE` 지정 |
 | Outline | `C-x C-s` / `C-x s` | 저장 / 전체 저장 |
 | Outline | `C-x C-c` / `M-x` / `C-h` / `C-c m` | 종료 / 커맨드 / 도움말 / 키맵 전환 |
+| Outline | `C-c c` | 달력 켜기·끄기 |
 | 편집 | `Enter` / `ESC ESC` / `C-g` | 저장하고 이어 쓰기 / 저장하고 끝내기 / 취소 |
 | 편집 | `Tab` / `Shift+Tab` | 편집 중인 블록 들여쓰기 / 내어쓰기 |
 | 편집 / M-x | `C-a`/`C-e`, `C-b`/`C-f`, `M-b`/`M-f`, `C-d`, `C-k`, `C-u`, `C-w`, `M-d`, `C-y` | 커서 이동, 삭제(kill), yank |
@@ -192,6 +210,7 @@ pwsh ./scripts/release.ps1
 | `page <이름>` / `pages` | 페이지 열기(없으면 생성) / 페이지 목록 |
 | `today` / `prev` / `next` / `back` | 오늘 / 이전 날 / 다음 날 / 이전 페이지 |
 | `feed` | 저널 피드 켜기·끄기 |
+| `calendar` | 달력 켜기·끄기 |
 | `search <글>` / `backlinks` / `agenda` / `follow` | 검색 / 백링크 / 아젠다 / 링크 따라가기 |
 | `ref` / `block-refs` | 블록 참조 복사 / 이 블록을 참조하는 블록 목록 |
 | `schedule <날짜>` / `deadline <날짜>` | 날짜는 `2026-12-24`, `today`, `tomorrow`, `+3`, 지울 때는 `none` |

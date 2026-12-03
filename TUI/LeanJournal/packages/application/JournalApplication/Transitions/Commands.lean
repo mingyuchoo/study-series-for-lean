@@ -57,6 +57,7 @@ def execute (s : Session) (command : Command) : AppState :=
   | .add (some text) => base.curate (Curation.append text)
   | .today => base.goToday
   | .feed => base.toggleFeed
+  | .calendar => base.toggleCalendar
   | .journalStep forward => base.journalStep forward
   | .back => base.goBack
   | .page none => base.showPages

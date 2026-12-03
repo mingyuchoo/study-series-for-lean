@@ -29,6 +29,13 @@ private def dateSuite : List (IO Bool) :=
     assertEq "Date.prev crosses into a leap February" (Date.prev ⟨2028, 3, 1⟩) ⟨2028, 2, 29⟩,
     assertEq "Date.prev crosses a year" (Date.prev ⟨2026, 1, 1⟩) ⟨2025, 12, 31⟩,
     assertEq "Date.weekdayName" today.weekdayName "Thu",
+    assertEq "Date.monthWeeks pads the first and last week"
+      ((Date.monthWeeks 2026 12).map fun week => week.map fun day => (day.map (·.day)).getD 0)
+      [[0, 0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11, 12], [13, 14, 15, 16, 17, 18, 19],
+        [20, 21, 22, 23, 24, 25, 26], [27, 28, 29, 30, 31, 0, 0]],
+    assertEq "Date.monthWeeks spans four to six weeks"
+      ((Date.monthWeeks 2026 2).length, (Date.monthWeeks 2026 8).length) (4, 6),
+    assertEq "Date.monthName" today.monthName "Dec",
     assertEq "Date.fileStem follows Logseq" today.fileStem "2026_12_03",
     assertEq "Date.title follows Logseq" today.title "Dec 3rd, 2026",
     assertEq "Date.title ordinal 11th" (Date.title ⟨2026, 1, 11⟩) "Jan 11th, 2026",

@@ -31,6 +31,8 @@ inductive Command where
   | today
   /-- Turn the journal feed on or off. -/
   | feed
+  /-- Show or hide the month calendar. -/
+  | calendar
   | journalStep (forward : Bool)
   | back
   /-- `page` alone lists the pages; `page <name>` opens (or creates) one. -/
@@ -85,6 +87,7 @@ def parse (input : String) : Command :=
   | "add" | "new" | "open-line" => .add (optional arg)
   | "today" | "journal" => .today
   | "feed" | "journals" => .feed
+  | "calendar" | "cal" => .calendar
   | "next" | "tomorrow" => .journalStep true
   | "prev" | "previous" | "yesterday" => .journalStep false
   | "back" => .back

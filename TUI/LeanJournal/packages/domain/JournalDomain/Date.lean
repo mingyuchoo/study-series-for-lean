@@ -65,6 +65,20 @@ private def ordinalSuffix (day : Nat) : String :=
     | 3 => "rd"
     | _ => "th"
 
+/-- `Dec`: the abbreviated name of the date's month. -/
+def monthName (d : Date) : String :=
+  monthNames.getD (d.month - 1) "Jan"
+
+/-- The days of a month as calendar weeks starting on Sunday. Every week has seven cells;
+`none` fills the cells before the 1st and after the last day. -/
+def monthWeeks (year month : Nat) : List (List (Option Date)) :=
+  let lead := (Date.mk year month 1).weekday
+  let days := daysInMonth year month
+  let cells : List (Option Date) :=
+    List.replicate lead none ++ (List.range days).map (fun i => some ⟨year, month, i + 1⟩) ++
+      List.replicate 6 none
+  (List.range ((lead + days + 6) / 7)).map fun week => (cells.drop (week * 7)).take 7
+
 /-- `2026-12-03` -/
 def iso (d : Date) : String :=
   s!"{Text.padNat 4 d.year}-{Text.padNat 2 d.month}-{Text.padNat 2 d.day}"
