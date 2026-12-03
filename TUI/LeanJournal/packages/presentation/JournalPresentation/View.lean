@@ -39,7 +39,7 @@ private def splitSeparator (left right : Nat) (joint : String) : Line :=
 
 private def modeBadge (s : Session) : String :=
   match s.lens, s.dialogue with
-  | _, .helix .help | _, .emacs .help => "HELP"
+  | _, .helix (.help _) | _, .emacs (.help _) => "HELP"
   | _, .helix (.prompt { purpose := .command, .. }) => "CMD (:)"
   | _, .helix (.prompt { purpose := .block _ _, .. }) => "INS"
   | _, .emacs (.minibuffer { purpose := .command, .. } _) => "M-x"
@@ -68,50 +68,151 @@ private def draftSpans (draft : LineBuffer) (avail : Nat) (style : Style) : List
     { text := sanitize cursor, style := { style with reverse := true } },
     { text := sanitize (String.ofList after), style := style }]
 
-private def helpLinesFor : Keymap → Array String
+/-- One topic of the key reference: a title and its bindings (keys, what they do), each
+shown on a row of its own. -/
+private structure HelpSection where
+  title : String
+  bindings : List (String × String)
+
+private def helpSectionsFor : Keymap → List HelpSection
   | .helix =>
-    #["  Helix keymap (Tab: show the Emacs keymap)",
-      "  ──────────────────────────────────────────────────────────────────────",
-      "  j/k ↑/↓  gg/ge  C-d/C-u   Move / first / last block / half page",
-      "  o / O    a / i / c        New block below / above; edit (append/insert/change)",
-      "  while editing             Enter: save & next  Esc: done  C-c: cancel  Tab: indent",
-      "  Tab or >   S-Tab or <     Indent / outdent the subtree        z: fold",
-      "  x or t                    Cycle TODO → DOING → DONE → none",
-      "  d / Alt+d   y   p / P     Delete (yank) / delete; yank; paste below / above",
-      "  Alt+k / Alt+j   u / U     Move subtree up / down; undo / redo",
-      "  Enter or gd     C-o       Follow [[link]], #tag or ((block ref)); go back",
-      "  [ / ]  gt  gp  SPC j      Previous / next day; today; open page; journal feed",
-      "  /   gr   SPC a   SPC p    Search; backlinks; agenda (open tasks); page index",
-      "  Y / gR                    Copy ((ref)) (paste: C-r); refs to this block",
-      "  SPC s / SPC d             SCHEDULED / DEADLINE (2026-12-24, today, +3, none)",
-      "  :w :wa :wq :q :q!         Save page / all; save & quit; quit; discard & quit",
-      "  :page <name>  :reload     Open or create a page; re-read files from disk",
-      "  SPC k / SPC c             Switch keymap (:keymap emacs) / show or hide the calendar"]
+    [{  title := "Move"
+        bindings :=
+          [("j / ↓", "Next block"), ("k / ↑", "Previous block"), ("gg / Home", "First block"),
+            ("ge / End", "Last block"), ("C-d / PgDn", "Half a page down"),
+            ("C-u / PgUp", "Half a page up"), ("C-f", "A page down"), ("C-b", "A page up")] },
+      { title := "Write"
+        bindings :=
+          [("o", "New block below"), ("O", "New block above"),
+            ("a", "Edit the block (append at the end)"),
+            ("i", "Edit the block (insert at the start)"),
+            ("c", "Edit the block (change: start from empty)")] },
+      { title := "While editing"
+        bindings :=
+          [("Enter", "Save and start the next block"), ("Esc", "Save and finish"),
+            ("C-c", "Cancel"), ("Tab", "Indent the block"), ("S-Tab", "Outdent the block"),
+            ("C-w", "Kill the word before the cursor"), ("C-u", "Kill to the start of the line"),
+            ("C-k", "Kill to the end of the line"),
+            ("C-r", "Paste killed text or a copied ((ref))")] },
+      { title := "Structure"
+        bindings :=
+          [("Tab / >", "Indent the subtree"), ("S-Tab / <", "Outdent the subtree"),
+            ("z", "Fold / unfold"), ("Alt+k / Alt+↑", "Move the subtree up"),
+            ("Alt+j / Alt+↓", "Move the subtree down"),
+            ("x / t", "Cycle TODO → DOING → DONE → none")] },
+      { title := "Cut, copy, undo"
+        bindings :=
+          [("d", "Delete (and yank)"), ("Alt+d", "Delete without yanking"), ("y", "Yank"),
+            ("p", "Paste below"), ("P", "Paste above"), ("u", "Undo"), ("U", "Redo")] },
+      { title := "Links"
+        bindings :=
+          [("Enter / gd", "Follow [[link]], #tag or ((block ref))"), ("C-o", "Go back"),
+            ("Y", "Copy a ((ref)) to this block"), ("gR", "References to this block"),
+            ("gr / SPC b", "Backlinks to this page")] },
+      { title := "Pages and journal"
+        bindings :=
+          [("[", "Previous day"), ("]", "Next day"), ("gt", "Today"), ("gp", "Open a page by name"),
+            ("SPC p", "Page index"), ("SPC j", "Journal feed"),
+            ("SPC c", "Show / hide the calendar")] },
+      { title := "Search and tasks"
+        bindings :=
+          [("/ or SPC f", "Search the graph"), ("SPC a", "Agenda (open tasks)"),
+            ("SPC s", "SCHEDULED (2026-12-24, today, +3, none)"),
+            ("SPC d", "DEADLINE (same dates)")] },
+      { title := "Files"
+        bindings :=
+          [(":w / SPC w", "Save the page"), (":wa / SPC W", "Save all pages"),
+            (":wq", "Save and quit"), (":q / SPC q / C-c", "Quit"),
+            (":q!", "Discard changes and quit"), (":page <name>", "Open or create a page"),
+            (":reload", "Re-read the files from disk")] },
+      { title := "Help and keymap"
+        bindings :=
+          [("? / SPC h", "This help"), ("SPC k", "Switch to the Emacs keymap (:keymap emacs)"),
+            (":", "Command line")] }]
   | .emacs =>
-    #["  Emacs keymap (Tab: show the Helix keymap)",
-      "  ──────────────────────────────────────────────────────────────────────",
-      "  C-n/C-p ↑/↓  M-</M->  C-v/M-v  Move / first / last block / page",
-      "  C-o / C-c C-a   C-c C-e   New block above / below; edit block",
-      "  while editing             Enter: save & next  ESC ESC: done  C-g: cancel  Tab: indent",
-      "  M-→ / M-←   Tab           Indent / outdent the subtree; fold (org-cycle)",
-      "  C-c C-t or Space          Cycle TODO → DOING → DONE → none (org-todo)",
-      "  C-k   M-w   C-y           Kill subtree; copy; yank below",
-      "  M-p / M-n   C-/ or C-x u  Move subtree up / down; undo  (M-x redo)",
-      "  Enter or C-c C-o   M-,    Follow [[link]], #tag or ((block ref)); go back",
-      "  C-c C-p/C-n  C-c j  C-c f Previous / next day; today; journal feed",
-      "  C-s   C-c b   C-c a       Search the graph; backlinks; agenda",
-      "  C-x C-f   C-x b           Open page by name; page index",
-      "  C-c C-s / C-c C-d         SCHEDULED / DEADLINE (2026-12-24, today, +3, none)",
-      "  C-c l / C-c r             Copy ((ref)) (paste: C-y); refs to this block",
-      "  C-x C-s / C-x s  C-x C-c  Save page / all; quit (M-x quit!, M-x reload)",
-      "  C-c m / C-c c             Switch keymap (M-x helix-mode) / show or hide the calendar"]
+    [{  title := "Move"
+        bindings :=
+          [("C-n / ↓", "Next block"), ("C-p / ↑", "Previous block"), ("M-< / Home", "First block"),
+            ("M-> / End", "Last block"), ("C-v / PgDn", "A page down"),
+            ("M-v / PgUp", "A page up")] },
+      { title := "Write"
+        bindings :=
+          [("C-o", "New block above"), ("C-c C-a", "New block below"),
+            ("C-c C-e / M-e", "Edit the block")] },
+      { title := "While editing"
+        bindings :=
+          [("Enter", "Save and start the next block"), ("ESC ESC", "Save and finish"),
+            ("C-g", "Cancel"), ("Tab", "Indent the block"), ("S-Tab", "Outdent the block"),
+            ("C-w", "Kill the word before the cursor"), ("C-u", "Kill to the start of the line"),
+            ("C-k", "Kill to the end of the line"),
+            ("C-y", "Paste killed text or a copied ((ref))")] },
+      { title := "Structure"
+        bindings :=
+          [("M-→ / M-f", "Indent the subtree"), ("M-← / M-b", "Outdent the subtree"),
+            ("Tab", "Fold / unfold (org-cycle)"), ("M-p / M-↑", "Move the subtree up"),
+            ("M-n / M-↓", "Move the subtree down"),
+            ("C-c C-t / Space", "Cycle TODO → DOING → DONE → none")] },
+      { title := "Cut, copy, undo"
+        bindings :=
+          [("C-k", "Kill the subtree"), ("M-w", "Copy the subtree"), ("C-y", "Yank below"),
+            ("C-/ or C-x u", "Undo"), ("M-x redo", "Redo")] },
+      { title := "Links"
+        bindings :=
+          [("Enter / C-c C-o", "Follow [[link]], #tag or ((block ref))"), ("M-,", "Go back"),
+            ("C-c l", "Copy a ((ref)) to this block"), ("C-c r", "References to this block"),
+            ("C-c b", "Backlinks to this page")] },
+      { title := "Pages and journal"
+        bindings :=
+          [("C-c C-p", "Previous day"), ("C-c C-n", "Next day"), ("C-c j", "Today"),
+            ("C-x C-f", "Open a page by name"), ("C-x b", "Page index"), ("C-c f", "Journal feed"),
+            ("C-c c", "Show / hide the calendar")] },
+      { title := "Search and tasks"
+        bindings :=
+          [("C-s", "Search the graph"), ("C-c a", "Agenda (open tasks)"),
+            ("C-c C-s", "SCHEDULED (2026-12-24, today, +3, none)"),
+            ("C-c C-d", "DEADLINE (same dates)")] },
+      { title := "Files"
+        bindings :=
+          [("C-x C-s", "Save the page"), ("C-x s", "Save all pages"), ("C-x C-c", "Quit"),
+            ("M-x quit!", "Discard changes and quit"),
+            ("M-x reload", "Re-read the files from disk")] },
+      { title := "Help and keymap"
+        bindings :=
+          [("C-h / C-c ?", "This help"), ("C-c m", "Switch to the Helix keymap (M-x helix-mode)"),
+            ("M-x", "Command line")] }]
+
+/-- Cells of the key column of the reference. -/
+private def helpKeyWidth : Nat :=
+  18
+
+/-- The key reference of a keymap: a title, then each section as a blank row, its heading
+and one row per binding. -/
+private def helpRowsFor (keymap : Keymap) : Array (List Span) :=
+  let title : List Span :=
+    [{ text := s!"  {keymap.label} keymap (Tab: show the {keymap.toggle.label} keymap)",
+       style := editStyle }]
+  let sectionRows (sec : HelpSection) : List (List Span) :=
+    [] ::
+      [{ text := s!"  {sec.title}", style := { fg := some .cyan, bold := true } }] ::
+      sec.bindings.map fun (keys, action) =>
+        [{ text := "    " ++ fitWidth keys helpKeyWidth, style := { fg := some .brightWhite } },
+          { text := " " ++ action, style := { fg := some .white } }]
+  (title :: (helpSectionsFor keymap).flatMap sectionRows).toArray
+
+/-- Rows of a keymap's reference; `Keymap.helpRows` has to agree with it. -/
+def helpRowCount (keymap : Keymap) : Nat :=
+  (helpRowsFor keymap).size
 
 private def emptyHintFor : Keymap → String
   | .helix => "  (Empty page — press 'o' to write the first block)"
   | .emacs => "  (Empty page — press 'C-o' to write the first block)"
 
 private def helpBarFor (s : Session) : String :=
-  if s.dialogue.isHelp then " Esc/C-g/q/?: Close Help  |  Tab: Show the other keymap"
+  if let some scroll := s.helpScroll? then
+    let total := s.keymap.helpRows
+    let last := min total (scroll + s.browseSlots)
+    let position := if s.helpScrollLimit == 0 then "" else s!" ({scroll + 1}-{last}/{total})"
+    s!" j/k ↑/↓ C-d/C-u g/G: Scroll{position}  Tab: Other keymap  Esc/q/?: Close"
   else
     match s.dialogue.prompt?.map Prompt.isInline, s.dialogue.keymap, s.lens with
     | some false, .helix, _ =>
@@ -345,11 +446,8 @@ private def resultRows (results : Results) (slots : Nat) : Array Row :=
 `innerWidth` cells (without the box borders). -/
 private def bodyRows (s : Session) (innerWidth slots : Nat) : Array (List Span) :=
   let rows : Array Row :=
-    if s.dialogue.isHelp then
-      (helpLinesFor s.keymap).mapIdx fun idx text =>
-        let style : Style :=
-          if idx == 0 then editStyle else if idx == 1 then borderStyle else { fg := some .white }
-        ([{ text := text, style := style }], {})
+    if let some scroll := s.helpScroll? then
+      ((helpRowsFor s.keymap).extract scroll (scroll + slots)).map fun spans => (spans, {})
     else
       match s.lens with
       | .results results => resultRows results slots

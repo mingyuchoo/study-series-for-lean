@@ -40,6 +40,8 @@ def suite : List (IO Bool) :=
   let linesInput := linesOf (typeText (press large [.char 'o']) "draft text")
   let linesCmd := linesOf (press large [.char ':'])
   let linesHelp := linesOf (press hx0 [.char '?'])
+  let linesHelpEnd := linesOf (press hx0 [.char '?', .char 'G'])
+  let linesEmHelpEnd := linesOf (press em0 [.ctrl 'h', .char 'G'])
   let linesResults := linesOf (press hx0 [.char ' ', .char 'a'])
   let linesFolded := linesOf (press hx0 [.char 'j', .char 'z'])
   let linesResized := linesOf (step hx0 (.resized { rows := 35, cols := 110 }))
@@ -156,6 +158,21 @@ def suite : List (IO Bool) :=
     assertTrue "view fills 120 cols in command mode" (allLinesHaveWidth linesCmd 120),
     assertEq "view fills 24 rows in help mode" linesHelp.size 24,
     assertTrue "view fills 80 cols in help mode" (allLinesHaveWidth linesHelp 80),
+    assertEq "Keymap.helpRows agrees with the Helix reference" (View.helpRowCount .helix)
+      Keymap.helix.helpRows,
+    assertEq "Keymap.helpRows agrees with the Emacs reference" (View.helpRowCount .emacs)
+      Keymap.emacs.helpRows,
+    assertTrue "help opens at its first section, one binding per row"
+      (showsText linesHelp "HELIX keymap" && showsText linesHelp "Move" &&
+        showsText linesHelp "Next block" &&
+        !(showsText linesHelp "Command line")),
+    assertTrue "help scrolled to the end shows the last binding and the position"
+      (showsText linesHelpEnd "Command line" && showsText linesHelpEnd "(66-82/82)" &&
+        !(showsText linesHelpEnd "HELIX keymap")),
+    assertTrue "Emacs help scrolls to its own end"
+      (showsText linesEmHelpEnd "Switch to the Helix keymap" &&
+        showsText linesEmHelpEnd "(58-74/74)"),
+    assertEq "view fills 24 rows in scrolled help" linesHelpEnd.size 24,
     assertTrue "view fills 80 cols with a result list" (allLinesHaveWidth linesResults 80),
     assertEq "resize updates rendered row count" linesResized.size 35,
     assertTrue "resize updates rendered col width" (allLinesHaveWidth linesResized 110),

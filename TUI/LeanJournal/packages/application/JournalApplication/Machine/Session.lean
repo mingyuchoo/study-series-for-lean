@@ -179,6 +179,15 @@ def pageStep (s : Session) : Nat :=
 def halfPageStep (s : Session) : Nat :=
   max 1 (s.browseSlots / 2)
 
+/-- The furthest the help overlay scrolls: its last row then sits on the last body row. -/
+def helpScrollLimit (s : Session) : Nat :=
+  s.keymap.helpRows - s.browseSlots
+
+/-- How far the help overlay is scrolled, if it is open. An offset left beyond the limit
+(the terminal grew) reads as the limit. -/
+def helpScroll? (s : Session) : Option Nat :=
+  s.dialogue.helpScroll?.map (min s.helpScrollLimit)
+
 /-- The current page as the library holds it, including unsaved changes. -/
 def document (s : Session) : Document :=
   s.sync.library.get s.current

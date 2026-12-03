@@ -388,6 +388,18 @@ private def machineSuite : List (IO Bool) :=
     assertTrue "Tab inside help keeps help open" (sess hxHelpSwitched).dialogue.isHelp,
     assertEq "Tab inside help switches keymap" (keymapLabel hxHelpSwitched) "EMACS",
     assertTrue "Esc closes help" (sess hxHelpClosed).dialogue.isBrowsing,
+    assertEq "help opens at the top" (sess hxHelp).helpScroll? (some 0),
+    assertEq "j scrolls help down a row" (sess (press hxHelp [.char 'j', .down])).helpScroll?
+      (some 2),
+    assertEq "k does not scroll help above the top" (sess (press hxHelp [.char 'k'])).helpScroll?
+      (some 0),
+    assertEq "G scrolls help to its last row and no further"
+      (sess (press hxHelp [.char 'G', .char 'j'])).helpScroll? (some (Keymap.helix.helpRows - 17)),
+    assertEq "g scrolls help back to the top"
+      (sess (press hxHelp [.char 'G', .char 'g'])).helpScroll? (some 0),
+    assertEq "Tab inside help starts the other reference at the top"
+      (sess (press hxHelp [.char 'G', .tab])).helpScroll? (some 0),
+    assertEq "help is not scrolled while closed" (sess hx0).helpScroll? none,
     assertTrue "Emacs C-h opens help" (sess emHelp).dialogue.isHelp,
     assertTrue "C-c only closes help" (sess (press emHelp [.ctrl 'c'])).dialogue.isBrowsing,
     assertEq "Space+k switches to Emacs" (keymapLabel (press hx0 [.char ' ', .char 'k'])) "EMACS",

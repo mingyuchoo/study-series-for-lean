@@ -95,6 +95,6 @@ def step (s : Session) (mode : HelixMode) (key : Key) : AppState :=
   | .normal .goto => onGoto s.browse key
   | .normal .space => onSpace s.browse key
   | .prompt prompt => onPrompt s prompt key
-  | .help => onHelp s key
+  | .help _ => onHelp s key
 
 end JournalApplication.Helix

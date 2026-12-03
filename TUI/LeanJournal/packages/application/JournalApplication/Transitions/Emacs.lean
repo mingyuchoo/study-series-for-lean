@@ -130,6 +130,6 @@ def step (s : Session) (mode : EmacsMode) (key : Key) : AppState :=
   | .list .esc => onEsc s.browse key
   | .minibuffer prompt .idle => onMinibuffer s prompt key
   | .minibuffer prompt .esc => onMinibufferMeta s prompt key
-  | .help => onHelp s key
+  | .help _ => onHelp s key
 
 end JournalApplication.Emacs

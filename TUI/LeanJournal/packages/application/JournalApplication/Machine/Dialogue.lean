@@ -42,7 +42,8 @@ inductive HelixPending where
 inductive HelixMode where
   | normal (pending : HelixPending)
   | prompt (prompt : Prompt)
-  | help
+  /-- The help overlay, scrolled down by `scroll` rows. -/
+  | help (scroll : Nat)
   deriving Repr, BEq, DecidableEq
 
 /-- Emacs prefix key awaiting the rest of its chord. -/
@@ -64,7 +65,8 @@ inductive MinibufferPrefix where
 inductive EmacsMode where
   | list (pending : EmacsPrefix)
   | minibuffer (prompt : Prompt) (pending : MinibufferPrefix)
-  | help
+  /-- The help overlay, scrolled down by `scroll` rows. -/
+  | help (scroll : Nat)
   deriving Repr, BEq, DecidableEq
 
 /-- The interaction state machine. The active keymap is the outer constructor, so
@@ -92,10 +94,16 @@ def prompting (keymap : Keymap) (prompt : Prompt) : Dialogue :=
   | .helix => .helix (.prompt prompt)
   | .emacs => .emacs (.minibuffer prompt .idle)
 
-/-- A keymap's help overlay state. -/
-def helping : Keymap → Dialogue
-  | .helix => .helix .help
-  | .emacs => .emacs .help
+/-- A keymap's help overlay state, scrolled down by `scroll` rows. -/
+def helping (keymap : Keymap) (scroll : Nat := 0) : Dialogue :=
+  match keymap with
+  | .helix => .helix (.help scroll)
+  | .emacs => .emacs (.help scroll)
+
+/-- How far the help overlay is scrolled, if it is open. -/
+def helpScroll? : Dialogue → Option Nat
+  | .helix (.help scroll) | .emacs (.help scroll) => some scroll
+  | _ => none
 
 /-- The open prompt, if the dialogue is in a prompt state. -/
 def prompt? : Dialogue → Option Prompt
@@ -103,7 +111,7 @@ def prompt? : Dialogue → Option Prompt
   | _ => none
 
 def isHelp : Dialogue → Bool
-  | .helix .help | .emacs .help => true
+  | .helix (.help _) | .emacs (.help _) => true
   | _ => false
 
 def isBrowsing : Dialogue → Bool
@@ -117,7 +125,8 @@ def isChordPending : Dialogue → Bool
   | .emacs (.minibuffer _ .esc) => true
   | _ => false
 
-/-- Move to the other keymap: help stays open, anything else returns to browsing. -/
+/-- Move to the other keymap: help stays open (back at its top, as the two references
+differ in length), anything else returns to browsing. -/
 def withKeymap (d : Dialogue) (keymap : Keymap) : Dialogue :=
   if d.isHelp then helping keymap else browsing keymap
 

@@ -28,6 +28,13 @@ def openHelp (s : Session) : Session :=
 def closeHelp (s : Session) : Session :=
   s.browse.say .helpClosed
 
+/-- Scroll the help overlay: `f` maps the current offset to the wanted one, which is kept
+within the reference. Does nothing while help is closed. -/
+def scrollHelp (s : Session) (f : Nat → Nat) : Session :=
+  match s.helpScroll? with
+  | some scroll => s.enter (.helping s.keymap (min s.helpScrollLimit (f scroll)))
+  | none => s
+
 /-! ### Running commands -/
 
 /-- Run a parsed command. -/
@@ -115,6 +122,12 @@ def promptCommon (s : Session) (prompt : Prompt) : Key → AppState
 /-- Keys shared by both keymaps while the help overlay is open. -/
 def helpCommon (s : Session) : Key → AppState
   | .tab => s.switchKeymap s.keymap.toggle
+  | .down | .char 'j' | .ctrl 'n' => s.scrollHelp (· + 1)
+  | .up | .char 'k' | .ctrl 'p' => s.scrollHelp (· - 1)
+  | .pageDown | .ctrl 'd' | .ctrl 'f' | .ctrl 'v' => s.scrollHelp (· + s.halfPageStep)
+  | .pageUp | .ctrl 'u' | .ctrl 'b' | .alt 'v' => s.scrollHelp (· - s.halfPageStep)
+  | .home | .char 'g' | .alt '<' => s.scrollHelp fun _ => 0
+  | .endKey | .char 'G' | .alt '>' => s.scrollHelp fun _ => s.helpScrollLimit
   | .esc | .ctrl 'g' | .char 'q' | .char '?' | .enter | .char ' ' => s.closeHelp
   | _ => s
 
