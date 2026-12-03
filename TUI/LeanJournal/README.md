@@ -104,6 +104,23 @@ lake exe leanjournal --snapshot ~/notes
 
 그래프 디렉터리는 `--graph`(또는 위치 인자), 환경 변수 `LEANJOURNAL_GRAPH`, `~/.lean-journal` 순으로 정합니다. 따로 지정하지 않으면 저널은 `~/.lean-journal/journals/`, 페이지는 `~/.lean-journal/pages/`에 저장됩니다. `journals/`와 `pages/`는 처음 저장할 때 만들어집니다.
 
+## 릴리스
+
+의존성 설치 → 포맷 → 린트 → 빌드 → 테스트 → 번들 → 설치 파일 생성을 한 번에 실행합니다. 결과물은 `dist/`에 생깁니다.
+
+```bash
+# macOS: .tar.gz + .pkg (/usr/local/bin/leanjournal)
+# Linux: .tar.gz + .deb + .rpm (/usr/bin/leanjournal)
+./scripts/release.sh
+
+# Windows 11: .zip + Inno Setup 설치 파일(-setup.exe)
+pwsh ./scripts/release.ps1
+```
+
+- 없는 도구는 스크립트가 설치합니다: elan과 `lean-toolchain`에 고정된 Lean, Linux에서는 `dpkg-deb`/`rpmbuild`(apt·dnf·yum·zypper, `sudo` 필요), Windows에서는 Inno Setup(winget). 이 단계를 건너뛰려면 `--skip-deps` / `-SkipDeps`를 붙입니다.
+- 버전은 `lakefile.lean`의 `version`에서 읽습니다.
+- 설치 파일은 서명하지 않습니다. 빌드한 운영체제·아키텍처용 결과물만 만듭니다.
+
 ## 단축키
 
 ### Helix 키바인딩 (기본)

@@ -41,3 +41,6 @@ core.*
 # Graph data written when the app is run from the project root
 /journals/
 /pages/
+
+# Release artifacts produced by scripts/release.sh and scripts/release.ps1
+/dist/
