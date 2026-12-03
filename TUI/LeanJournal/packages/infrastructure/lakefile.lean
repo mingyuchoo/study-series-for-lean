@@ -25,8 +25,11 @@ target tty.o pkg : FilePath :=
 target clock.o pkg : FilePath :=
   nativeObject pkg "clock"
 
+target fs.o pkg : FilePath :=
+  nativeObject pkg "fs"
+
 extern_lib libtty pkg := do
   let name := nameToStaticLib "tty"
-  buildStaticLib (pkg.staticLibDir / name) #[← tty.o.fetch, ← clock.o.fetch]
+  buildStaticLib (pkg.staticLibDir / name) #[← tty.o.fetch, ← clock.o.fetch, ← fs.o.fetch]
 
 @[default_target] lean_lib JournalInfrastructure

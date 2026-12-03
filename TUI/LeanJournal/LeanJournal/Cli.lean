@@ -28,7 +28,7 @@ structure Environment where
 (the current directory only when no home directory is known). Empty values count as unset. -/
 def graphRoot (opts : Options) (env : Environment) : System.FilePath :=
   let set (value : Option String) : Option String := value.filter (!·.isEmpty)
-  match opts.graph <|> set env.graph, set env.home <|> set env.userProfile with
+  match set opts.graph <|> set env.graph, set env.home <|> set env.userProfile with
   | some dir, _ => dir
   | none, some home => (home : System.FilePath) / ".lean-journal"
   | none, none => "."

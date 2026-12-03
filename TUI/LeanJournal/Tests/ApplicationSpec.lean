@@ -471,13 +471,15 @@ private def contextSuite : List (IO Bool) :=
       (some today.prev.prev, some today),
     assertEq "Library block id index stays consistent across updates and duplicate fallback"
       (let dupFiles :=
-         [("pages/First.org", s!"* first\n:PROPERTIES:\n:id: {targetId}\n:END:\n"),
-           ("pages/Second.org", s!"* second\n:PROPERTIES:\n:id: {targetId}\n:END:\n")]
+        [("pages/First.org", s!"* first\n:PROPERTIES:\n:id: {targetId}\n:END:\n"),
+          ("pages/Second.org", s!"* second\n:PROPERTIES:\n:id: {targetId}\n:END:\n")]
        let l0 := Library.ofFiles dupFiles
        let before := (l0.findBlock? targetId).map fun (d, _, b) => (d.id.title, b.headText)
        let l1 := l0.setPage (.named "First") (Org.parse "* first without id\n")
        let afterRemove := (l1.findBlock? targetId).map fun (d, _, b) => (d.id.title, b.headText)
-       let l2 := l1.setPage (.named "First") (Org.parse s!"* restored\n:PROPERTIES:\n:id: {targetId}\n:END:\n")
+       let l2 :=
+        l1.setPage (.named "First")
+          (Org.parse s!"* restored\n:PROPERTIES:\n:id: {targetId}\n:END:\n")
        let afterRestore := (l2.findBlock? targetId).map fun (d, _, b) => (d.id.title, b.headText)
        (before, afterRemove, afterRestore))
       (some ("First", "first"), some ("Second", "second"), some ("First", "restored")),

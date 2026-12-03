@@ -138,7 +138,8 @@ private def updateBlockIds (docs : Array Document) (byBlockId : Std.HashMap Stri
       -- Insert new ids from `docIdx`, respecting earliest `(docIdx, blockIdx)` order.
       for (k, bIdx) in newIds do
         match m[k]? with
-        | none => m := m.insert k (docIdx, bIdx)
+        | none =>
+          m := m.insert k (docIdx, bIdx)
         | some (owner, ownerBlock) =>
           if docIdx < owner || (docIdx == owner && bIdx < ownerBlock) then
             m := m.insert k (docIdx, bIdx)
@@ -182,11 +183,11 @@ def ofFiles (files : List (String × String)) : Library :=
         deduped := deduped.push d
         prev := some d
     return {
-      docs := docs
-      byKey := byKey
-      byBlockId := byBlockId
-      journalDates := deduped
-      dirtyCount := 0 }
+        docs := docs
+        byKey := byKey
+        byBlockId := byBlockId
+        journalDates := deduped
+        dirtyCount := 0 }
 
 private def indexOf? (l : Library) (id : PageId) : Option Nat :=
   l.byKey[id.key]?

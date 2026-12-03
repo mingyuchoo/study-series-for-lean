@@ -49,22 +49,20 @@ private def parseLoop (text : String) (i lineStart : Nat) (preamble : Array Stri
   if h : i < text.utf8ByteSize then
     if Text.byteAt text i h == 10 then
       let lineEnd :=
-        if hgt : i > lineStart then
-          if Text.byteAt text (i - 1) (by omega) == 13 then i - 1 else i
+        if hgt : i > lineStart then if Text.byteAt text (i - 1) (by omega) == 13 then i - 1 else i
         else i
       let line := String.Pos.Raw.extract text ⟨lineStart⟩ ⟨lineEnd⟩
       let (preamble, blocks) := parseLine line preamble blocks
       parseLoop text (i + 1) (i + 1) preamble blocks
-    else
-      parseLoop text (i + 1) lineStart preamble blocks
-  else if hlt : lineStart < text.utf8ByteSize then
-    let lineEnd :=
-      if Text.byteAt text (text.utf8ByteSize - 1) (by omega) == 13 then
-        text.utf8ByteSize - 1
-      else text.utf8ByteSize
-    let line := String.Pos.Raw.extract text ⟨lineStart⟩ ⟨lineEnd⟩
-    parseLine line preamble blocks
-  else (preamble, blocks)
+    else parseLoop text (i + 1) lineStart preamble blocks
+  else
+    if hlt : lineStart < text.utf8ByteSize then
+      let lineEnd :=
+        if Text.byteAt text (text.utf8ByteSize - 1) (by omega) == 13 then text.utf8ByteSize - 1
+        else text.utf8ByteSize
+      let line := String.Pos.Raw.extract text ⟨lineStart⟩ ⟨lineEnd⟩
+      parseLine line preamble blocks
+    else (preamble, blocks)
 termination_by text.utf8ByteSize - i
 
 /-- Parse the text of an `.org` file. Total: any text is some page. -/

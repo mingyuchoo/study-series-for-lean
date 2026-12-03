@@ -29,16 +29,16 @@ allocation in the common single-line case. -/
 private def blockLinksTo (block : Block) (matchRef : String → Bool) : Bool :=
   let head := if block.marker.isNone then block.title else block.headText
   if Link.anyRef head matchRef then true
-  else if block.body.any fun line => Link.anyRef line matchRef then true
   else
-    -- Fall back to `fullText` only if some line contains an unclosed `[[` that might span lines.
-    let hasUnclosed (s : String) : Bool :=
-      match Text.findSubByte s "[[" with
-      | some pos => (Text.findSubByte s "]]" (pos + 2)).isNone
-      | none => false
-    if hasUnclosed head || block.body.any hasUnclosed then
-      Link.anyRef block.fullText matchRef
-    else false
+    if block.body.any fun line => Link.anyRef line matchRef then true
+    else
+      -- Fall back to `fullText` only if some line contains an unclosed `[[` that might span lines.
+      let hasUnclosed (s : String) : Bool :=
+        match Text.findSubByte s "[[" with
+        | some pos => (Text.findSubByte s "]]" (pos + 2)).isNone
+        | none => false
+      if hasUnclosed head || block.body.any hasUnclosed then Link.anyRef block.fullText matchRef
+      else false
 
 /-- Blocks on other pages that link to `target` (by `[[name]]` or `#tag`). -/
 def backlinks (library : Library) (target : PageId) : Results :=
@@ -49,8 +49,9 @@ def backlinks (library : Library) (target : PageId) : Results :=
     match target with
     | .named tname =>
       let trimmed := tname.trimAscii.toString
-      if !trimmed.isEmpty && !Text.containsByte trimmed 10 &&
-          (Date.ofTitle? tname).isNone && (Date.ofIso? tname).isNone then
+      if
+          !trimmed.isEmpty && !Text.containsByte trimmed 10 && (Date.ofTitle? tname).isNone &&
+            (Date.ofIso? tname).isNone then
         some trimmed.toLower
       else none
     | .journal _ => none
@@ -144,8 +145,7 @@ where
       let xn := x.toNat
       let yn := y.toNat
       if xn > yn then x :: mergeDesc xs (y :: ys)
-      else if yn > xn then y :: mergeDesc (x :: xs) ys
-      else x :: mergeDesc xs ys
+      else if yn > xn then y :: mergeDesc (x :: xs) ys else x :: mergeDesc xs ys
 
 /-- The day next to `date` in `days` (newest first), on its earlier or its later side. -/
 def neighbourDay? (days : List Date) (date : Date) : Date.Course → Option Date
@@ -160,8 +160,10 @@ def pages (library : Library) : Results :=
     for doc in library.docs do
       if doc.isPresent then
         match doc.id with
-        | .journal date => journals := journals.push (date, doc)
-        | .named _ => named := named.push (doc.id.key, doc)
+        | .journal date =>
+          journals := journals.push (date, doc)
+        | .named _ =>
+          named := named.push (doc.id.key, doc)
     let sortedJournals := journals.toList.mergeSort fun a b => a.1.toNat ≥ b.1.toNat
     let sortedNamed := named.toList.mergeSort fun a b => a.1 ≤ b.1
     let mut hits : Array Hit := Array.mkEmpty (journals.size + named.size)

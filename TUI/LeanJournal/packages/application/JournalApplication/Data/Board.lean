@@ -45,7 +45,9 @@ def snapped (b : Board) : Nat :=
       let mut lastVisible := b.selected
       let mut hideBelow : Option Nat := none
       for h : idx in [0:limit] do
-        let block := blocks[idx]'(by have : idx < limit := h.upper; omega)
+        let block :=
+          blocks[idx]'(by
+              have : idx < limit := h.upper; omega)
         let hidden :=
           match hideBelow with
           | some level => block.level > level

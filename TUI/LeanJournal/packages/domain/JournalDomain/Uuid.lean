@@ -16,8 +16,7 @@ def isHexByte (b : UInt8) : Bool :=
 /-- Whether `chars` has the shape of a UUID: 8-4-4-4-12 hexadecimal digits. -/
 def isUuid (chars : List Char) : Bool :=
   go chars 0
-where
-  go : List Char → Nat → Bool
+where go : List Char → Nat → Bool
     | [], idx => idx == 36
     | c :: rest, idx =>
       if idx ≥ 36 then false

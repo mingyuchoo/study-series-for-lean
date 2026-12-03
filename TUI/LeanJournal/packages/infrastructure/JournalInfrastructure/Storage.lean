@@ -15,10 +15,6 @@ def maxFileBytes : UInt64 :=
 private def privateDirRights : IO.FileRight :=
   { user := { read := true, write := true, execution := true } }
 
-/-- Owner-only file permissions (`0600`). -/
-private def privateFileRights : IO.FileRight :=
-  { user := { read := true, write := true } }
-
 /-- Windows device names that cannot safely be used as file stems (case-insensitive). -/
 private def isWindowsReserved (file : String) : Bool :=
   let base := ((file.splitOn ".").headD "").toLower
@@ -77,9 +73,26 @@ private def tempNonce : IO String := do
   catch _ =>
     return toString (← IO.monoNanosNow)
 
+/-- Create a directory readable by its owner alone (`0700`) from the start. -/
+@[extern "lean_fs_mkdir_private"]
+private opaque mkdirPrivate (path : @& String) : IO Unit
+
+/-- The bytes of the regular file `file` in the directory `dir`, opened without following
+a symbolic link in place of either and inspected through the open descriptor, so that the
+file checked is the file read. Fails for anything else, or beyond `maxBytes`. -/
+@[extern "lean_fs_read_regular"]
+private opaque readRegular (dir : @& String) (file : @& String) (maxBytes : UInt64) : IO ByteArray
+
+/-- Replace `file` in the directory `dir` with `data`: written to the exclusively created,
+owner-only (`0600`) file `temp` beside it, flushed, and renamed into place, all relative
+to the directory opened without following a symbolic link. -/
+@[extern "lean_fs_write_private"]
+private opaque writePrivate (dir : @& String) (temp : @& String) (file : @& String)
+    (data : @& ByteArray) : IO Unit
+
 /-- Every readable regular `.org` file under `journals/` and `pages/`, as
 `(graph-relative path, text)`. Symbolic links, special files, files exceeding
-`maxFileBytes`, and missing directories are skipped. -/
+`maxFileBytes`, files that are not UTF-8, and missing directories are skipped. -/
 def readGraph (root : System.FilePath) : IO (List (String × String)) := do
   let mut files : Array (String × String) := #[]
   for dir in ["journals", "pages"] do
@@ -94,13 +107,12 @@ def readGraph (root : System.FilePath) : IO (List (String × String)) := do
         for entry in entries do
           let rel := s!"{dir}/{entry.fileName}"
           if isGraphPath rel then
-            if let some fileInfo← symlinkMetadata? entry.path then
-              if fileInfo.type == .file && fileInfo.byteSize ≤ maxFileBytes then
-                try
-                  let text ← IO.FS.readFile entry.path
-                  files := files.push (rel, text)
-                catch _ =>
-                  pure ()
+            try
+              let bytes ← readRegular path.toString entry.fileName maxFileBytes
+              if let some text := String.fromUTF8? bytes then
+                files := files.push (rel, text)
+            catch _ =>
+              pure ()
   return files.toList
 
 /-- Create the graph directory if it is missing, readable by its owner alone: a journal is
@@ -120,14 +132,14 @@ private def ensureSubdir (dir : System.FilePath) : IO (Option String) := do
     else
       return some "refusing to write through a symbolic link or non-directory"
   | none =>
-    IO.FS.createDir dir
-    IO.setAccessRights dir privateDirRights
+    mkdirPrivate dir.toString
     return none
 
 /-- Write `text` to a graph-relative path, creating directories as needed. Paths that do
 not name a file of the graph (`isGraphPath`), or traverse/target symbolic links, are
 refused. The text is written to an exclusively created, owner-only (`0600`) temporary file
-with a random suffix and then atomically renamed into place, cleaning up on failure.
+with a random name and then atomically renamed into place, cleaning up on failure; the
+directory is opened once, without following a link, and both files are reached through it.
 Returns an error message on failure. -/
 def writeFile (root : System.FilePath) (relative : String) (text : String) : IO (Option String) :=
   do
@@ -140,25 +152,10 @@ def writeFile (root : System.FilePath) (relative : String) (text : String) : IO 
       let parent := root / dir
       if let some err← ensureSubdir parent then
         return some err
-      let path := parent / file
-      if let some existing← symlinkMetadata? path then
-        if existing.type != .file then
-          return some "refusing to overwrite a symbolic link or non-regular file"
-      let nonce ← tempNonce
-      let temporary := parent / s!".{file}.{nonce}.tmp"
-      try
-        IO.FS.withFile temporary .writeNew fun handle => do
-            IO.setAccessRights temporary privateFileRights
-            handle.putStr text
-            handle.flush
-        IO.FS.rename temporary path
-        return none
-      catch error =>
-        try
-          IO.FS.removeFile temporary
-        catch _ =>
-          pure ()
-        return some (toString error)
+      -- The temporary name is short whatever the page is called, so that a page whose
+      -- file name is near the limit can still be saved.
+      writePrivate parent.toString s!".{← tempNonce}.tmp" file text.toUTF8
+      return none
     | _ =>
       return some "the page name cannot be used as a file name"
   catch error =>

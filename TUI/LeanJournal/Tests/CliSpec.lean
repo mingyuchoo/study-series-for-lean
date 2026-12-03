@@ -35,6 +35,8 @@ def suite : List (IO Bool) :=
     assertEq "an empty variable counts as unset"
       (Cli.graphRoot {} { graph := some "", home := some "", userProfile := some "C:/me" })
       ((("C:/me" : System.FilePath)) / ".lean-journal"),
+    assertEq "an empty --graph counts as unset" (Cli.graphRoot { graph := some "" } env).toString
+      "/env",
     assertEq "without a home directory the graph is the current directory"
       (Cli.graphRoot {} {}).toString "."]
 

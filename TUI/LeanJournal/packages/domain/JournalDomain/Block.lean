@@ -96,9 +96,12 @@ def parseHead (text : String) : Option Marker × String :=
       let word := String.Pos.Raw.extract text ⟨0⟩ ⟨stop⟩
       match Marker.parse? word with
       | some marker =>
-        if stop == len then return (some marker, "")
-        else return (some marker, String.Pos.Raw.extract text ⟨stop + 1⟩ ⟨len⟩)
-      | none => return (none, text)
+        if stop == len then
+          return (some marker, "")
+        else
+          return (some marker, String.Pos.Raw.extract text ⟨stop + 1⟩ ⟨len⟩)
+      | none =>
+        return (none, text)
 
 /-- The heading as the user types it: keyword followed by the title. -/
 def headText (b : Block) : String :=
@@ -158,7 +161,8 @@ def setCollapsed (b : Block) (value : Bool) : Block :=
     if value then { b with body := addProperty collapsedLine b.body }
     else
       { b with
-        body := dropEmptyDrawer (b.body.filter fun line => line.trimAscii != collapsedLine.toSlice) }
+        body :=
+          dropEmptyDrawer (b.body.filter fun line => line.trimAscii != collapsedLine.toSlice) }
 
 /-- Scan the block's first properties drawer for `:id:` without allocating intermediate strings. -/
 private def findIdInDrawer : List String → Bool → Option String
@@ -167,10 +171,11 @@ private def findIdInDrawer : List String → Bool → Option String
     let trimmed := line.trimAscii
     if inside then
       if trimmed.eqIgnoreAsciiCase ":END:".toSlice then none
-      else if (trimmed.take 4).eqIgnoreAsciiCase ":id:".toSlice then
-        let value := (trimmed.drop 4).trimAscii
-        if value.isEmpty then findIdInDrawer rest true else some value.toString
-      else findIdInDrawer rest true
+      else
+        if (trimmed.take 4).eqIgnoreAsciiCase ":id:".toSlice then
+          let value := (trimmed.drop 4).trimAscii
+          if value.isEmpty then findIdInDrawer rest true else some value.toString
+        else findIdInDrawer rest true
     else findIdInDrawer rest (trimmed.eqIgnoreAsciiCase ":PROPERTIES:".toSlice)
 
 /-- The block's `:id:` property: the name `((id))` references find it by. -/
@@ -197,8 +202,7 @@ private def displayLines : List String → Bool → Bool → List String
         if text.isEmpty then displayLines rest false false
         else
           if isDrawerStart text then displayLines rest true false
-          else
-            line :: displayLines rest false ((text.take 8).eqIgnoreAsciiCase "#+begin_".toSlice)
+          else line :: displayLines rest false ((text.take 8).eqIgnoreAsciiCase "#+begin_".toSlice)
 
 /-- Body lines worth showing: drawers and blank lines are left out, except inside
 `#+BEGIN_…` blocks, which are kept line for line. -/
@@ -222,8 +226,7 @@ def planned? (b : Block) (kind : Planning) : Option Date :=
     (Text.findSubByte line pre).bind fun idx =>
       let start := idx + preLen
       let stop := start + 10
-      if stop ≤ line.utf8ByteSize then
-        Date.ofIso? (String.Pos.Raw.extract line ⟨start⟩ ⟨stop⟩)
+      if stop ≤ line.utf8ByteSize then Date.ofIso? (String.Pos.Raw.extract line ⟨start⟩ ⟨stop⟩)
       else none
 
 /-- Rewrite the first line carrying a `kind` timestamp; `none` when no line has one. -/

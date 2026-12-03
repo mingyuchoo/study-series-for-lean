@@ -124,8 +124,7 @@ def ofIso? (raw : String) : Option Date :=
   else ofParts? (trimmed.toString.splitOn "-")
 
 def ofFileStem? (raw : String) : Option Date :=
-  if raw.utf8ByteSize < 5 || !Text.containsByte raw 95 then none
-  else ofParts? (raw.splitOn "_")
+  if raw.utf8ByteSize < 5 || !Text.containsByte raw 95 then none else ofParts? (raw.splitOn "_")
 
 /-- Parse a journal page title such as `Dec 3rd, 2026`. -/
 def ofTitle? (raw : String) : Option Date :=

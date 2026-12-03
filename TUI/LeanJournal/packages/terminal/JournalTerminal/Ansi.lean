@@ -94,7 +94,8 @@ private def bgSeq : Color → String
 @[inline]
 private def hasStyle (style : Style) : Bool :=
   style.reverse || style.bold || style.dim || style.italic || style.underline || style.strike ||
-    style.fg.isSome || style.bg.isSome
+    style.fg.isSome ||
+    style.bg.isSome
 
 private def appendStyleCodes (out : String) (style : Style) : String :=
   let out := if style.reverse then out ++ "\x1b[7m" else out
@@ -103,8 +104,13 @@ private def appendStyleCodes (out : String) (style : Style) : String :=
   let out := if style.italic then out ++ "\x1b[3m" else out
   let out := if style.underline then out ++ "\x1b[4m" else out
   let out := if style.strike then out ++ "\x1b[9m" else out
-  let out := match style.fg with | some c => out ++ fgSeq c | none => out
-  match style.bg with | some c => out ++ bgSeq c | none => out
+  let out :=
+    match style.fg with
+    | some c => out ++ fgSeq c
+    | none => out
+  match style.bg with
+  | some c => out ++ bgSeq c
+  | none => out
 
 /-- SGR sequences that switch a style on (empty for the default style). -/
 def styleCodes (style : Style) : String :=

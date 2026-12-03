@@ -23,73 +23,77 @@ def findSubByte (hay needle : String) (start : Nat := 0) : Option Nat :=
   let nLen := needle.utf8ByteSize
   let hLen := hay.utf8ByteSize
   if hn : nLen = 0 then if start ≤ hLen then some start else none
-  else if hLen < start + nLen then none
   else
-    Id.run do
-      let first := byteAt needle 0 (by omega)
-      let limit := hLen - nLen + 1
-      for i in [start:limit] do
-        if h1 : i < hLen then
-          if byteAt hay i h1 == first then
-            let mut matched := true
-            for j in [1:nLen] do
-              if h2 : i + j < hLen then
-                if h3 : j < nLen then
-                  if byteAt hay (i + j) h2 != byteAt needle j h3 then
-                    matched := false
-                    break
-            if matched then
-              return some i
-      return none
+    if hLen < start + nLen then none
+    else
+      Id.run do
+        let first := byteAt needle 0 (by omega)
+        let limit := hLen - nLen + 1
+        for i in [start:limit] do
+          if h1 : i < hLen then
+            if byteAt hay i h1 == first then
+              let mut matched := true
+              for j in [1:nLen] do
+                if h2 : i + j < hLen then
+                  if h3 : j < nLen then
+                    if byteAt hay (i + j) h2 != byteAt needle j h3 then
+                      matched := false
+                      break
+              if matched then
+                return some i
+        return none
 
 /-- Whether `needle` occurs in `hay`, ignoring ASCII case, with zero heap allocation. -/
 def isInfixFoldBytes (hay needle : String) : Bool :=
   let nLen := needle.utf8ByteSize
   let hLen := hay.utf8ByteSize
   if hn : nLen = 0 then true
-  else if hLen < nLen then false
   else
-    Id.run do
-      let first := asciiLowerByte (byteAt needle 0 (by omega))
-      let limit := hLen - nLen + 1
-      for i in [0:limit] do
-        if h1 : i < hLen then
-          if asciiLowerByte (byteAt hay i h1) == first then
-            let mut matched := true
-            for j in [1:nLen] do
-              if h2 : i + j < hLen then
-                if h3 : j < nLen then
-                  if asciiLowerByte (byteAt hay (i + j) h2) !=
-                      asciiLowerByte (byteAt needle j h3) then
-                    matched := false
-                    break
-            if matched then
-              return true
-      return false
+    if hLen < nLen then false
+    else
+      Id.run do
+        let first := asciiLowerByte (byteAt needle 0 (by omega))
+        let limit := hLen - nLen + 1
+        for i in [0:limit] do
+          if h1 : i < hLen then
+            if asciiLowerByte (byteAt hay i h1) == first then
+              let mut matched := true
+              for j in [1:nLen] do
+                if h2 : i + j < hLen then
+                  if h3 : j < nLen then
+                    if
+                        asciiLowerByte (byteAt hay (i + j) h2) !=
+                          asciiLowerByte (byteAt needle j h3) then
+                      matched := false
+                      break
+              if matched then
+                return true
+        return false
 
 /-- Like `isInfixFoldBytes` when `lowerNeedle` is already ASCII-lowercased. -/
 def containsFoldLower (hay lowerNeedle : String) : Bool :=
   let nLen := lowerNeedle.utf8ByteSize
   let hLen := hay.utf8ByteSize
   if hn : nLen = 0 then true
-  else if hLen < nLen then false
   else
-    Id.run do
-      let first := byteAt lowerNeedle 0 (by omega)
-      let limit := hLen - nLen + 1
-      for i in [0:limit] do
-        if h1 : i < hLen then
-          if asciiLowerByte (byteAt hay i h1) == first then
-            let mut matched := true
-            for j in [1:nLen] do
-              if h2 : i + j < hLen then
-                if h3 : j < nLen then
-                  if asciiLowerByte (byteAt hay (i + j) h2) != byteAt lowerNeedle j h3 then
-                    matched := false
-                    break
-            if matched then
-              return true
-      return false
+    if hLen < nLen then false
+    else
+      Id.run do
+        let first := byteAt lowerNeedle 0 (by omega)
+        let limit := hLen - nLen + 1
+        for i in [0:limit] do
+          if h1 : i < hLen then
+            if asciiLowerByte (byteAt hay i h1) == first then
+              let mut matched := true
+              for j in [1:nLen] do
+                if h2 : i + j < hLen then
+                  if h3 : j < nLen then
+                    if asciiLowerByte (byteAt hay (i + j) h2) != byteAt lowerNeedle j h3 then
+                      matched := false
+                      break
+              if matched then
+                return true
+        return false
 
 /-- Whether `text` begins with `lowerPre` (already ASCII-lowercased), ignoring ASCII case. -/
 def hasPrefixFoldLower (text lowerPre : String) : Bool :=

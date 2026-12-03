@@ -55,7 +55,47 @@ private def storageIoSuite : List (IO Bool) :=
         return true
       let err ← Storage.writeFile root "pages/Escape.org" "escaped"
       let escaped ← (outside / "Escape.org").pathExists
-      return err.isSome && !escaped]
+      return err.isSome && !escaped,
+    withTempGraph "readGraph does not read through a symlinked pages directory" fun root => do
+      let outside := root / "outside"
+      IO.FS.createDir outside
+      IO.FS.writeFile (outside / "Leak.org") "* secret\n"
+      if !(← trySymlink outside (root / "pages")) then
+        return true
+      return (← Storage.readGraph root).isEmpty,
+    withTempGraph "readGraph skips a FIFO without waiting on it" fun root => do
+      IO.FS.createDir (root / "pages")
+      let made ←
+        try
+          let out ←
+            IO.Process.output { cmd := "mkfifo", args := #[(root / "pages" / "Pipe.org").toString] }
+          pure (out.exitCode == 0)
+        catch _ =>
+          pure false
+      if !made then
+        return true
+      return (← Storage.readGraph root).isEmpty,
+    withTempGraph "readGraph skips a file that is not UTF-8" fun root => do
+      IO.FS.createDir (root / "pages")
+      IO.FS.writeBinFile (root / "pages" / "Bad.org") (ByteArray.mk #[0x2A, 0x20, 0xFF, 0xFE])
+      return (← Storage.readGraph root).isEmpty,
+    withTempGraph "writeFile saves a page whose file name is at the length limit" fun root => do
+      let rel := "pages/" ++ "".pushn 'a' 251 ++ ".org"
+      let err ← Storage.writeFile root rel "* long\n"
+      return err.isNone && (← Storage.readGraph root) == [(rel, "* long\n")],
+    withTempGraph "writeFile replaces a page and leaves no temporary file" fun root => do
+      let first ← Storage.writeFile root "pages/Note.org" "* one\n"
+      let second ← Storage.writeFile root "pages/Note.org" "* two\n"
+      let names := (← (root / "pages").readDir).map (·.fileName)
+      return first.isNone && second.isNone && names == #["Note.org"] &&
+          (← Storage.readGraph root) == [("pages/Note.org", "* two\n")],
+    withTempGraph "writeFile keeps new files and directories private to their owner" fun root => do
+      let err ← Storage.writeFile root "pages/Note.org" "* hello\n"
+      let fileMode ←
+        IO.Process.output { cmd := "ls", args := #["-ld", (root / "pages" / "Note.org").toString] }
+      let dirMode ← IO.Process.output { cmd := "ls", args := #["-ld", (root / "pages").toString] }
+      return err.isNone && fileMode.stdout.startsWith "-rw-------" &&
+          dirMode.stdout.startsWith "drwx------"]
 
 def suite : List (IO Bool) :=
   [assertTrue "a journal file is a graph path" (Storage.isGraphPath "journals/2026_12_03.org"),

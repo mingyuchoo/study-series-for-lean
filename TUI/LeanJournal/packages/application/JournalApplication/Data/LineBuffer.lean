@@ -76,8 +76,7 @@ private def isWordChar (c : Char) : Bool :=
 private def splitWordRev (chars : List Char) : List Char × List Char :=
   let (sepsRev, afterSeps) := takeWhileRev (fun c => !isWordChar c) chars []
   takeWhileRev isWordChar afterSeps sepsRev
-where
-  takeWhileRev (p : Char → Bool) : List Char → List Char → List Char × List Char
+where takeWhileRev (p : Char → Bool) : List Char → List Char → List Char × List Char
     | [], acc => (acc, [])
     | c :: rest, acc => if p c then takeWhileRev p rest (c :: acc) else (acc, c :: rest)
 
