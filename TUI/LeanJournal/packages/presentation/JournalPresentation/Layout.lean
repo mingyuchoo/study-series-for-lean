@@ -67,25 +67,37 @@ def takeWidth : List Char → Nat → List Char
 def takeWidthEnd (chars : List Char) (width : Nat) : List Char :=
   (takeWidth chars.reverse width).reverse
 
-/-- Replace control characters (tabs and the like) so they cannot disturb the layout.
-Returns `s` untouched without allocating when it contains no control bytes. -/
+/-- Whether a terminal may act on `c` instead of drawing it: the C0 controls (ESC, tab,
+newline, ...), DEL and the C1 controls (`U+0080`-`U+009F`, among them the one-character
+CSI `U+009B`). -/
+@[inline]
+def isControl (c : Char) : Bool :=
+  c.val < 32 || (127 ≤ c.val && c.val < 160)
+
+/-- Replace control characters with spaces, so that text read from a file can neither
+disturb the layout nor smuggle an escape sequence to the terminal. Every such character
+is one cell wide, as is the space that replaces it. Returns `s` untouched without
+allocating when it contains no control character. -/
 def sanitize (s : String) : String :=
   let len := s.utf8ByteSize
   Id.run do
     let mut hasCtrl := false
+    let mut prev : UInt8 := 0
     for i in [0:len] do
       if h : i < len then
         let b := s.getUTF8Byte ⟨i⟩ (by simpa [String.Pos.Raw.lt_iff] using h)
-        if b < 32 || b == 127 then
+        -- In UTF-8 the C1 controls are the lead byte `0xC2` followed by `0x80`-`0x9F`.
+        if b < 32 || b == 127 || (prev == 0xC2 && 0x80 ≤ b && b < 0xA0) then
           hasCtrl := true
           break
+        prev := b
     if !hasCtrl then
       return s
     let mut out := ""
     let mut pos : String.Pos.Raw := ⟨0⟩
     while !pos.atEnd s do
       let c := pos.get s
-      out := out.push (if c.val < 32 || c.val == 127 then ' ' else c)
+      out := out.push (if isControl c then ' ' else c)
       pos := pos.next s
     return out
 

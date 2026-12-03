@@ -56,7 +56,7 @@ LEAN_EXPORT lean_obj_res lean_tty_enable_raw(void) {
     return lean_io_result_mk_ok(lean_box_uint32(3));
   }
 
-  struct sigaction sa;
+  struct sigaction sa = {0};
   sa.sa_handler = handle_sigwinch;
   sigemptyset(&sa.sa_mask);
   sa.sa_flags = 0;

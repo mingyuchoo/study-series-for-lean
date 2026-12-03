@@ -92,6 +92,14 @@ def suite : List (IO Bool) :=
     assertEq "Ansi leaves unstyled text untouched" (Ansi.encodeSpan { text := "hi" }) "hi",
     assertEq "Ansi wraps styled text in SGR codes" (Ansi.encodeSpan styled)
       (Ansi.csi "1m" ++ Ansi.csi "36m" ++ "hi" ++ Ansi.reset),
+    assertEq "Ansi strips an escape sequence hidden in span text"
+      (Ansi.encodeSpan { text := "a\x1b]0;title\x07b\x1b[2Jc" }) "a ]0;title b [2Jc",
+    assertEq "Ansi strips C1 controls (the one-character CSI) and DEL"
+      (Ansi.encodeSpan { text := s!"a{Char.ofNat 0x9B}2J{Char.ofNat 0x7F}b" }) "a 2J b",
+    assertEq "Ansi keeps text that merely shares a UTF-8 lead byte with C1" (Ansi.encodeSpan { text := "· é ¿" })
+      "· é ¿",
+    assertEq "a control character stays one cell wide when replaced"
+      (displayWidth (sanitize "a\x1b\tb")) (displayWidth "a\x1b\tb"),
     assertEq "Ansi encoding preserves the visible text"
       ((stripAnsi snapshot).splitOn "\n" |>.map String.length) (List.replicate 24 80),
     assertEq "Ansi encodes italic, underline and strike-through"

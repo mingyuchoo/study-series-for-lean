@@ -87,7 +87,7 @@ install_lean_toolchain() {
   export PATH="${HOME}/.elan/bin:${PATH}"
   if ! have elan; then
     echo "Installing elan (Lean toolchain manager)..."
-    curl -sSfL https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
+    curl --proto '=https' --tlsv1.2 -sSfL https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
   fi
   # Running any toolchain binary inside the project makes elan install the
   # version pinned in lean-toolchain.

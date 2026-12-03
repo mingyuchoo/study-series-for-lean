@@ -5,8 +5,13 @@
 /* Returns today's local date packed as (year << 16) | (month << 8) | day. */
 LEAN_EXPORT lean_obj_res lean_clock_local_date(void) {
   time_t now = time(NULL);
-  struct tm local;
-  localtime_r(&now, &local);
+  struct tm local = {0};
+  /* On failure `local` would be left unset: fall back to the epoch, never to stack garbage. */
+  if (now == (time_t)-1 || localtime_r(&now, &local) == NULL) {
+    local.tm_year = 70;
+    local.tm_mon = 0;
+    local.tm_mday = 1;
+  }
   uint64_t packed = (((uint64_t)(local.tm_year + 1900)) << 16) |
                     (((uint64_t)(local.tm_mon + 1)) << 8) |
                     (uint64_t)local.tm_mday;

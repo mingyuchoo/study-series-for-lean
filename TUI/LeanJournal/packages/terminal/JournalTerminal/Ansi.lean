@@ -110,11 +110,15 @@ private def appendStyleCodes (out : String) (style : Style) : String :=
 def styleCodes (style : Style) : String :=
   if !hasStyle style then "" else appendStyleCodes "" style
 
+/-- Span text is data, never markup: it is stripped of control characters here, at the
+last stop before the terminal, so that no escape sequence found in a file, a file name or
+an error message can reach it, whichever part of the view the text came through. -/
 private def appendSpan (out : String) (span : Span) : String :=
-  if !hasStyle span.style then out ++ span.text
+  let text := sanitize span.text
+  if !hasStyle span.style then out ++ text
   else
     let out := appendStyleCodes out span.style
-    let out := out ++ span.text
+    let out := out ++ text
     out ++ "\x1b[0m"
 
 private def appendLine (out : String) (line : Line) : String :=
