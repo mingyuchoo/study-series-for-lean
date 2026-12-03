@@ -16,6 +16,10 @@ inductive Command where
   | reload
   | useKeymap (keymap : Keymap)
   | toggleKeymap
+  /-- The argument is a language as typed (`en`, `ko`, …); none switches to the other one. -/
+  | language (name : String)
+  /-- The argument is a theme as typed (`system`, `light`, `dark`); none picks the next one. -/
+  | theme (name : String)
   | help
   | undo
   | redo
@@ -74,6 +78,8 @@ def parse (input : String) : Command :=
   | "helix" | "hx" | "helix-mode" | "keymap-helix" => .useKeymap .helix
   | "emacs" | "em" | "emacs-mode" | "keymap-emacs" => .useKeymap .emacs
   | "keymap" | "toggle-keymap" => ((Keymap.parse? arg).map useKeymap).getD .toggleKeymap
+  | "lang" | "language" | "언어" => .language arg
+  | "theme" | "테마" => .theme arg
   | "help" | "?" => .help
   | "undo" => .undo
   | "redo" => .redo

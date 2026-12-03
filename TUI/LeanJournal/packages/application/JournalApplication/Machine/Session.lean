@@ -55,6 +55,8 @@ structure Session where
   calendar : Bool := true
   /-- Entropy for new block ids; replaced each time one is made. -/
   seed : Nat := 0
+  /-- The language and theme the user chose. -/
+  preferences : Preferences := {}
   deriving Repr, BEq
 
 /-- Top-level state machine: the application runs a session, is closing it down, or has
@@ -123,7 +125,8 @@ theorem normalize_valid (s : Session) : s.normalize.Valid :=
 
 /-- Open today's journal from the files of the graph. -/
 def initial (viewport : Viewport := {}) (keymap : Keymap := .helix) (today : Date := default)
-    (files : List (String × String) := []) (graph : String := "") : Session :=
+    (files : List (String × String) := []) (graph : String := "")
+    (preferences : Preferences := {}) : Session :=
   let library := Library.ofFiles files
   let doc := library.get (.journal today)
   ({    today := today
@@ -133,11 +136,12 @@ def initial (viewport : Viewport := {}) (keymap : Keymap := .helix) (today : Dat
         board := { page := doc.page }
         dialogue := .browsing keymap
         notice := .welcome today
-        viewport := viewport } : Session).normalize
+        viewport := viewport
+        preferences := preferences } : Session).normalize
 
 theorem initial_valid (viewport : Viewport) (keymap : Keymap) (today : Date)
-    (files : List (String × String)) (graph : String) :
-    (initial viewport keymap today files graph).Valid :=
+    (files : List (String × String)) (graph : String) (preferences : Preferences) :
+    (initial viewport keymap today files graph preferences).Valid :=
   normalize_valid _
 
 /-! ### Small state updates -/

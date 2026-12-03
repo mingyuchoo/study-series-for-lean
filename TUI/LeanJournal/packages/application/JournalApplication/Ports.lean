@@ -41,6 +41,11 @@ structure Vault (m : Type → Type) where
   /-- Write `text` to a graph-relative path; returns an error message on failure. -/
   writeFile : String → String → m (Option String)
 
+/-- Port to where the user's settings are kept between runs. -/
+structure Settings (m : Type → Type) where
+  /-- Store the settings; returns an error message on failure. -/
+  save : Preferences → m (Option String)
+
 /-- Ports: every effect the application needs from the outside world, abstracted over
 the monad `m` and grouped by the device behind it, so that each adapter implements only
 the port it serves. Infrastructure supplies `IO` implementations; tests supply pure ones. -/
@@ -48,5 +53,6 @@ structure Ports (m : Type → Type) where
   console : Console m
   oracle : Oracle m
   vault : Vault m
+  settings : Settings m
 
 end JournalApplication

@@ -30,6 +30,7 @@ Lean 4로 구현한 **Logseq 방식의 아웃라이너 · 일일 저널 TUI**입
 - **Org 구문 강조**: 레벨별 불릿(`◉ ○ ✸ ✿`)과 헤딩 색, 인라인 마크업, 소스 블록·인용·목록·표를 구분해 그립니다. 화면 표시만 바뀌고 파일은 그대로입니다.
 - **명시적 저장**: `:w` / `C-x C-s`를 누를 때만 파일을 씁니다. 저장하지 않은 변경이 있으면 종료를 거절합니다.
 - **한글 입력·표시**: UTF-8 입력을 디코딩하고, 전각 문자의 폭(2칸)을 계산해 화면을 맞춥니다.
+- **언어와 테마**: 화면 문구를 영어/한국어로, 색을 시스템/라이트/다크 테마로 고릅니다. 고른 값은 `config.toml`에 저장되어 다음 실행에도 이어집니다([설정](#설정)).
 
 ## 요구 사항
 
@@ -61,6 +62,8 @@ leanjournal [OPTIONS] [GRAPH_DIR]
 | `GRAPH_DIR`, `--graph <dir>` | `journals/*.org`와 `pages/*.org`가 있는 그래프 디렉터리 |
 | `--keymap <helix\|emacs>` | 시작할 때의 키바인딩 프로파일 (기본: `helix`) |
 | `--helix` / `--emacs` | `--keymap helix` / `--keymap emacs`와 같음 |
+| `--lang <en\|ko>` | 이번 실행의 화면 언어 (설정 파일보다 우선) |
+| `--theme <system\|light\|dark>` | 이번 실행의 테마 (설정 파일보다 우선) |
 | `--snapshot` | 화면 한 장을 그려 출력하고 종료 |
 | `-h`, `--help` | 사용법 출력 |
 
@@ -85,6 +88,28 @@ lake exe leanjournal --snapshot ~/notes            # 비대화형 정적 스냅�
   - 오프라인에서도 쓰려면 OneDrive에서 `Documents/.lean-journal` 폴더를 "이 기기에 항상 유지"로 설정해 두세요. 클라우드 전용으로 바뀐 파일은 오프라인에서 읽을 수 없습니다.
 - `journals/`와 `pages/`는 처음 저장할 때 만들어집니다.
 - 표준 입출력이 터미널이 아니면(파이프 등) `--snapshot`처럼 화면 한 장만 출력하고 끝납니다.
+
+### 설정
+
+언어와 테마는 앱 안에서 고르고, 고르는 즉시 `config.toml`에 저장됩니다.
+
+| 설정 | 값 | 고르는 방법 |
+| :--- | :--- | :--- |
+| 언어 (`language`) | `en`(기본), `ko` | `:lang ko` / `:lang en`, 인자 없이 `:lang`이면 전환. Helix `Space l`, Emacs `C-c L` |
+| 테마 (`theme`) | `system`(기본), `light`, `dark` | `:theme dark` 등, 인자 없이 `:theme`이면 다음 테마. Helix `Space t`, Emacs `C-c T` |
+
+```toml
+language = "ko"
+theme = "system"
+```
+
+- 저장 위치는 `<OneDrive>/Documents/.lean-journal/config.toml`과 `~/.lean-journal/config.toml` **두 곳 모두**입니다(OneDrive 폴더가 없으면 뒤쪽만). 그래프를 `--graph`나 `LEANJOURNAL_GRAPH`로 다른 곳에 두어도 설정 위치는 같습니다.
+- 읽을 때는 OneDrive 쪽이 먼저이고, 없거나 읽을 수 없으면 `~/.lean-journal` 쪽을 씁니다. 둘 다 없으면 기본값입니다.
+- 파일은 손으로 고쳐도 됩니다. 모르는 키와 알 수 없는 값은 무시하고 기본값을 씁니다. 앱에서 설정을 바꾸면 파일 전체를 새로 쓰므로 직접 적어 둔 주석이나 다른 키는 남지 않습니다.
+- `--lang` / `--theme` 옵션은 그 실행에만 적용되고 그 자체로는 저장되지 않습니다. 다만 그 실행 중에 앱에서 설정을 바꾸면 그때 쓰이던 언어와 테마가 함께 저장됩니다.
+- 저장에 실패하면 상태줄에 이유를 알리고, 고른 값은 이번 실행에는 그대로 적용됩니다.
+- 테마 `system`은 배경을 칠하지 않고 터미널의 배경색·글자색을 그대로 씁니다(OS의 다크 모드를 따로 감지하지는 않습니다). `light`는 흰 배경에 어두운 글자, `dark`는 검은 배경에 밝은 글자를 터미널 설정과 상관없이 칠합니다. 색은 ANSI 16색만 씁니다.
+- 언어를 바꿔도 그래프의 글, Org 키워드(`TODO` 등), 커맨드 이름, 저널 페이지 제목(`Dec 3rd, 2026`)은 그대로입니다. 명령줄 도움말(`--help`)과 종료 후 안내문은 영어입니다.
 
 ## 단축키
 
@@ -112,6 +137,7 @@ lake exe leanjournal --snapshot ~/notes            # 비대화형 정적 스냅�
 | Normal | `Space a` / `Space p` / `Space j` / `Space c` | 아젠다 / 페이지 목록 / 저널 피드 / 달력 켜기·끄기 |
 | Normal | `Space s` / `Space d` | `SCHEDULED` / `DEADLINE` 지정 |
 | Normal | `Space w` / `Space W` / `Space k` / `Space q` | 저장 / 전체 저장 / 키맵 전환 / 종료 |
+| Normal | `Space l` / `Space t` | 언어 전환 / 다음 테마 |
 | Normal | `:` / `?` 또는 `Space h` / `C-c` | 커맨드 / 도움말 / 종료 |
 | Insert | `Enter` / `Esc` / `C-c` | 저장하고 아래에 새 블록 이어 쓰기 / 저장하고 끝내기 / 취소 |
 | Insert | `Tab` / `Shift+Tab` | 편집 중인 블록 들여쓰기 / 내어쓰기 |
@@ -145,6 +171,7 @@ lake exe leanjournal --snapshot ~/notes            # 비대화형 정적 스냅�
 | Outline | `C-c C-s` / `C-c C-d` | `SCHEDULED` / `DEADLINE` 지정 |
 | Outline | `C-x C-s` / `C-x s` / `C-x C-c` | 저장 / 전체 저장 / 종료 |
 | Outline | `M-x` / `C-h` (`C-c ?`, `C-x h`) / `C-c m` | 커맨드 / 도움말 / 키맵 전환 |
+| Outline | `C-c L` / `C-c T` | 언어 전환 / 다음 테마 |
 | 편집 | `Enter` / `ESC ESC` / `C-g` | 저장하고 이어 쓰기 / 저장하고 끝내기 / 취소 |
 | 편집 | `Tab` / `Shift+Tab` | 편집 중인 블록 들여쓰기 / 내어쓰기 |
 | 편집 / M-x | `C-a`/`C-e`, `C-b`/`C-f`, `M-b`/`M-f`, `C-d`, `C-k`, `C-u`, `C-w`, `M-d`, `C-y` | 커서 이동, 삭제(kill), yank |
@@ -190,6 +217,7 @@ lake exe leanjournal --snapshot ~/notes            # 비대화형 정적 스냅�
 | `delete` / `paste` / `undo` / `redo` | 서브트리 삭제 / 붙여넣기 / 실행 취소 / 다시 실행 |
 | `reload` | 디스크에서 그래프를 다시 읽기 (미저장 페이지는 유지) |
 | `keymap helix\|emacs` (`helix`, `emacs`) / `help` | 키맵 전환 / 도움말 |
+| `lang [en\|ko]` (`language`) / `theme [system\|light\|dark]` | 언어 / 테마 선택 (인자가 없으면 다음 것으로). [설정](#설정)에 저장 |
 
 커맨드는 Emacs식 이름도 받습니다(`save-buffer`, `find-file`, `org-todo`, `org-agenda`, `org-schedule` 등). 전체 목록은 [Machine/Command.lean](packages/application/JournalApplication/Machine/Command.lean)의 `Command.parse`에 있습니다.
 
@@ -315,7 +343,7 @@ Lake **워크스페이스(모노레포)** 로 구성된 Clean Architecture입니
 LeanJournal/                      워크스페이스 루트 = 컴포지션 루트
 ├── lakefile.lean                 계층 패키지 require, 실행 파일·테스트 타깃
 ├── Main.lean                     순수 계층과 어댑터를 조립 (effect)
-├── LeanJournal/Cli.lean          CLI 옵션 파싱, 그래프 디렉터리 결정 (pure)
+├── LeanJournal/Cli.lean          CLI 옵션 파싱, 그래프·설정 디렉터리 결정 (pure)
 ├── Tests.lean, Tests/            계층별 스펙 (Domain/Application/Presentation/Terminal/Cli)
 ├── scripts/                      run · release 스크립트 (sh, ps1)
 └── packages/
@@ -329,10 +357,10 @@ LeanJournal/                      워크스페이스 루트 = 컴포지션 루�
 | 패키지 | 순수성 | 역할 |
 | :--- | :--- | :--- |
 | `JournalDomain` | 순수 | 값 객체 `Date`, 엔티티 `Block`/`Marker`, 애그리거트 `Page`(아웃라인 연산), `Org`(파서·직렬화기), `Link`(페이지·블록 참조 추출), `Uuid`(블록 id), `PageId`(페이지 ↔ 파일 경로) |
-| `JournalApplication` | 순수 | 유스케이스. DCI의 Data·Role·Context, ADT 상태 머신과 전이 함수 `step`, 이펙트 요청(`Effect`), 장치별로 나눈 포트(`Console`·`Oracle`·`Vault`를 묶은 `Ports m`), 포트 위에서 도는 루프 `Program` |
-| `JournalPresentation` | 순수 | 뷰. `Session → Frame` (장치 독립적인 스타일 있는 줄 목록), 전각 문자 폭 계산, UI 문구(`Wording`: `Notice`·`Report` → 글) |
+| `JournalApplication` | 순수 | 유스케이스. DCI의 Data·Role·Context, ADT 상태 머신과 전이 함수 `step`, 이펙트 요청(`Effect`), 장치별로 나눈 포트(`Console`·`Oracle`·`Vault`·`Settings`를 묶은 `Ports m`), 포트 위에서 도는 루프 `Program`, 사용자 설정 `Preferences`(언어·테마, `config.toml` 글 ↔ 값) |
+| `JournalPresentation` | 순수 | 뷰. `Session → Frame` (장치 독립적인 스타일 있는 줄 목록), 전각 문자 폭 계산, UI 문구(`Wording`: `Notice`·`Report` → 글, 언어별 모듈 `Wording.English`·`Wording.Korean`), 테마(`Theming`: 뷰의 색 → 테마의 색) |
 | `JournalTerminal` | 순수 | 터미널 와이어 프로토콜. 바이트 → `Key` 디코더(상태 머신 `KeyDecoder.step`, UTF-8 포함), `Frame → ANSI` 인코더 |
-| `JournalInfrastructure` | 부수효과 | 포트마다 어댑터 하나: `Terminal`(`Console IO`, `native/tty.c` termios FFI인 `Tty` 위에서), `Host`(`Oracle IO`, `native/clock.c` 날짜 FFI와 난수), `Storage`(`Vault IO`, 그래프 디렉터리 읽기·쓰기). 어댑터끼리는 서로 모르고 `Main`이 `Ports IO`로 묶습니다. 판단 로직 없이 읽고 쓰기만 합니다 |
+| `JournalInfrastructure` | 부수효과 | 포트마다 어댑터 하나: `Terminal`(`Console IO`, `native/tty.c` termios FFI인 `Tty` 위에서), `Host`(`Oracle IO`, `native/clock.c` 날짜 FFI와 난수), `Storage`(`Vault IO`, 그래프 디렉터리 읽기·쓰기), `Config`(`Settings IO`, `config.toml` 읽기·쓰기). 어댑터끼리는 서로 모르고 `Main`이 `Ports IO`로 묶습니다. 판단 로직 없이 읽고 쓰기만 합니다 |
 
 ### 설계 원칙과 코드 대응
 
@@ -373,7 +401,7 @@ LeanJournal/                      워크스페이스 루트 = 컴포지션 루�
 
   전이 함수와 컨텍스트의 선택지는 `Bool`이 아니라 이름 있는 ADT로 받습니다: `Side`(`before | after`), `Date.Course`(`earlier | later`), `Direction`(`up | down`), `Disposal`(`keep | discard`), `Departure`(`remembered | unremembered`), `EditEntry`(`append | insert | change`), `Nudge`, `Followup`. 그래서 호출부가 `s.startEdit .change`, `s.move .down 1`, `Curation.delete .keep`처럼 읽히고, `startEdit`의 "커서 위치 × 내용 지우기"처럼 뜻 없는 조합은 만들 수 없습니다.
 
-  전이 함수는 사용자에게 알릴 내용을 문자열이 아니라 `Notice` 값으로 세션에 남깁니다([Machine/Notice.lean](packages/application/JournalApplication/Machine/Notice.lean)). 어떤 글로, 어느 키맵의 키 이름으로 보여 줄지는 표현 계층의 `Wording.notice : Keymap → Notice → String`이 정하므로, 애플리케이션 계층에는 상태줄 문구가 없습니다. 결과 목록도 같습니다. `Inquiry`는 목록의 종류를 `Listing`(`backlinks target | search query | agenda | pages | …`)으로, 각 줄을 `HitLabel`(`page | block head | task plan overdue head | entry dirty | link name`)로 돌려주고, 제목과 줄의 글은 `Wording.listing` / `Wording.hit`이 만듭니다. `Report`는 대상 블록의 헤딩 글을 적힌 그대로 싣고, 줄이거나 빈 블록을 "(empty block)"로 바꾸는 일은 `Wording.blockLabel` / `Wording.refText`가 합니다.
+  전이 함수는 사용자에게 알릴 내용을 문자열이 아니라 `Notice` 값으로 세션에 남깁니다([Machine/Notice.lean](packages/application/JournalApplication/Machine/Notice.lean)). 어떤 글로, 어느 키맵의 키 이름으로 보여 줄지는 표현 계층의 `Wording.notice : Language → Keymap → Notice → String`이 정하므로, 애플리케이션 계층에는 상태줄 문구가 없습니다. 결과 목록도 같습니다. `Inquiry`는 목록의 종류를 `Listing`(`backlinks target | search query | agenda | pages | …`)으로, 각 줄을 `HitLabel`(`page | block head | task plan overdue head | entry dirty | link name`)로 돌려주고, 제목과 줄의 글은 `Wording.listing` / `Wording.hit`이 만듭니다. `Report`는 대상 블록의 헤딩 글을 적힌 그대로 싣고, 줄이거나 빈 블록을 "(empty block)"로 바꾸는 일은 `Wording`이 합니다. 언어와 테마도 같은 길을 갑니다. 전이 함수는 `Session.preferences`를 바꾸고 `Effect.persist`를 요청할 뿐이고, 문구는 `Wording`의 언어별 모듈이, 색은 `Theming.paint`가, 파일은 `Config` 어댑터가 맡습니다.
 
   `:wq`는 플래그가 아니라 `closing` 상태입니다. 남은 쓰기가 모두 성공하면 `halted`로, 하나라도 실패하면 `running`으로 돌아가고, 그동안의 키 입력은 무시합니다. 키 디코더는 `ESC [ 1 ; 3 A` 같은 여러 바이트짜리 키를 상태로 기억하므로, 셸(`Terminal.readSignal`)은 바이트를 하나씩 읽어 `step`에 넘기기만 합니다.
 

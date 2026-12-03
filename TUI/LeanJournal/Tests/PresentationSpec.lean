@@ -4,7 +4,7 @@ import Tests.Harness
 
 namespace Tests.PresentationSpec
 
-open JournalApplication JournalPresentation
+open JournalApplication JournalDomain JournalPresentation
 
 private def allLinesHaveWidth (lines : Array Line) (expectedWidth : Nat) : Bool :=
   lines.all fun line => line.width == expectedWidth
@@ -27,7 +27,89 @@ private def koreanFiles : List (String × String) :=
   [("journals/2026_12_03.org",
       "* 한글 블록 [[페이지]] 그리고 아주 긴 제목이 화면 너비를 넘어가도록 계속 이어서 적어 본다\n** 자식 블록\n본문 줄\n")]
 
-def suite : List (IO Bool) :=
+/-- Whether every span of the screen is drawn in one of `colours` on `canvas`. -/
+private def drawnWith (lines : Array Line) (canvas : Option Color) (colours : List (Option Color)) :
+    Bool :=
+  lines.all fun line =>
+    line.all fun span => span.style.bg == canvas && colours.contains span.style.fg
+
+private def localeSuite : List (IO Bool) :=
+  let hx0 := start .helix
+  let ko := cmd hx0 "lang ko"
+  let linesKo := linesOf ko
+  let linesKoHelp := linesOf (press ko [.char '?'])
+  let linesKoAgenda := linesOf (press ko [.char ' ', .char 'a'])
+  let linesKoNoFeed := linesOf (press ko [.char ' ', .char 'j'])
+  let linesKoEmpty := linesOf (press ko [.char ']'])
+  let linesSystem := linesOf hx0
+  let linesLight := linesOf (cmd hx0 "theme light")
+  let linesDark := linesOf (cmd hx0 "theme dark")
+  let linesDarkHelp := linesOf (press (cmd hx0 "theme dark") [.char '?'])
+  let linesLightHelp := linesOf (press (cmd hx0 "theme light") [.char '?'])
+  [assertTrue "Korean names the day on the board and the days of the feed"
+      (showsText linesKo "저널 피드: 2026년 12월 3일 (목)" && showsText linesKo "│ 2026년 12월 2일 (수)"),
+    assertTrue "Korean counts the blocks in the summary"
+      (showsText linesKo "블록 5개, 열린 작업 1개" && showsText linesKoNoFeed "저널: 2026년 12월 3일"),
+    assertTrue "Korean heads the calendar, keeping its columns"
+      (showsText linesKo "2026년 12월" && showsText linesKo "│ 일 월 화 수 목 금 토 │" &&
+        showsText linesKo "│        1  2  3  4  5 │"),
+    assertTrue "Korean words the status line and the key bar"
+      (showsText linesKo "상태: 언어: 한국어" && showsText linesKo "o:추가" && showsText linesKo "?:도움말│" &&
+        !(showsText linesKo "Status:")),
+    assertTrue "Korean leaves the text of the graph, its keywords and the mode badge alone"
+      (showsText linesKo "◉ TODO buy milk Groceries" && showsText linesKo "HELIX · NOR"),
+    assertTrue "Korean words the key reference"
+      (showsText linesKoHelp "HELIX 키맵" && showsText linesKoHelp "다음 블록" &&
+        showsText linesKoHelp "j / ↓" &&
+        !(showsText linesKoHelp "Next block")),
+    assertTrue "Korean words a result list"
+      (showsText linesKoAgenda "할 일 (2)" && showsText linesKoAgenda "상태: 할 일: 결과 2개"),
+    assertTrue "Korean hints at how to start an empty page" (showsText linesKoEmpty "빈 페이지"),
+    assertTrue "Korean keeps the width of every screen"
+      (allLinesHaveWidth linesKo 80 && allLinesHaveWidth linesKoHelp 80 &&
+        allLinesHaveWidth linesKoAgenda 80 &&
+        linesKo.size == 24 &&
+        linesKoHelp.size == 24),
+    assertEq "wording follows the language"
+      (Wording.notice .korean .helix (.saveFailed (.journal today) "disk full"),
+        Wording.report .korean (.deleted "milk" 2 .keep), Wording.report .korean (.added ""))
+      ("저장 실패 (journals/2026_12_03.org): disk full", "블록 2개 삭제(복사됨): milk", "추가: (빈 블록)"),
+    assertEq "wording of a page index entry follows the language"
+      (Wording.hit .english { page := .journal today, label := .entry true },
+        Wording.hit .korean { page := .journal today, label := .entry true })
+      ("Journal  2026-12-03 Thu [+]", "저널    2026-12-03 목 [+]"),
+    assertTrue "every notice about the settings is worded in both languages"
+      ([Language.english, .korean].all fun language =>
+        [Notice.languageSwitched language, .themeSwitched .dark, .unknownLanguage "xx",
+              .unknownTheme "xx", .settingsNotSaved "e"].all
+          fun notice => !(Wording.notice language .helix notice).isEmpty),
+    assertTrue "the system theme paints no background and never forces a white"
+      (drawnWith linesSystem none
+        [none, some .cyan, some .brightBlack, some .green, some .yellow, some .magenta,
+          some .brightBlue, some .blue, some .red]),
+    assertTrue "the light theme draws dark colours on a white background"
+      (drawnWith linesLight (some .brightWhite)
+          [some .black, some .blue, some .brightBlack, some .green, some .red, some .magenta] &&
+        drawnWith linesLightHelp (some .brightWhite)
+          [some .black, some .blue, some .brightBlack, some .green, some .red]),
+    assertTrue "the dark theme draws the view's own colours on a black background"
+      (drawnWith linesDark (some .black)
+          [some .white, some .brightWhite, some .cyan, some .brightBlack, some .green, some .yellow,
+            some .magenta, some .brightBlue, some .blue, some .red] &&
+        (styleOf linesDark " 2").map (fun style => (style.fg, style.bold)) ==
+          some (some .brightWhite, true)),
+    assertEq "the dark theme keeps the bright keys of the reference"
+      ((styleOf linesDarkHelp ("    " ++ fitWidth "j / ↓" 18)).bind (·.fg)) (some .brightWhite),
+    -- The status line, three rows from the bottom, names the theme just chosen.
+    assertTrue "a theme changes colours only: the text and the size of the screen stay"
+      ((linesLight.map Line.text).extract 0 21 == (linesDark.map Line.text).extract 0 21 &&
+        allLinesHaveWidth linesLight 80 &&
+        linesDark.size == 24),
+    assertEq "a theme keeps what a style says besides its colours"
+      (Theming.paintStyle .light { fg := some .yellow, bold := true, reverse := true })
+      { fg := some .red, bg := some .brightWhite, bold := true, reverse := true }]
+
+private def viewSuite : List (IO Bool) :=
   let hx0 := start .helix
   let em0 := start .emacs
   let large := start .helix 40 120
@@ -71,9 +153,8 @@ def suite : List (IO Bool) :=
     assertTrue "calendar lays the days out in weeks from Sunday"
       (showsText lines80x24 "│        1  2  3  4  5 │" &&
         showsText lines80x24 "│ 27 28 29 30 31       │"),
-    assertEq "calendar draws a day with a journal bright and bold"
-      ((styleOf lines80x24 " 2").map fun style => (style.fg, style.bold))
-      (some (some .brightWhite, true)),
+    assertEq "calendar draws a day with a journal bold, in the terminal's own text colour"
+      ((styleOf lines80x24 " 2").map fun style => (style.fg, style.bold)) (some (none, true)),
     assertEq "calendar dims a day without a journal"
       ((styleOf lines80x24 " 4").map fun style => (style.fg, style.bold))
       (some (some .brightBlack, false)),
@@ -158,20 +239,21 @@ def suite : List (IO Bool) :=
     assertTrue "view fills 120 cols in command mode" (allLinesHaveWidth linesCmd 120),
     assertEq "view fills 24 rows in help mode" linesHelp.size 24,
     assertTrue "view fills 80 cols in help mode" (allLinesHaveWidth linesHelp 80),
-    assertEq "Keymap.helpRows agrees with the Helix reference" (View.helpRowCount .helix)
-      Keymap.helix.helpRows,
-    assertEq "Keymap.helpRows agrees with the Emacs reference" (View.helpRowCount .emacs)
-      Keymap.emacs.helpRows,
+    assertEq "Keymap.helpRows agrees with the Helix reference in every language"
+      (View.helpRowCount .english .helix, View.helpRowCount .korean .helix)
+      (Keymap.helix.helpRows, Keymap.helix.helpRows),
+    assertEq "Keymap.helpRows agrees with the Emacs reference in every language"
+      (View.helpRowCount .english .emacs, View.helpRowCount .korean .emacs)
+      (Keymap.emacs.helpRows, Keymap.emacs.helpRows),
     assertTrue "help opens at its first section, one binding per row"
       (showsText linesHelp "HELIX keymap" && showsText linesHelp "Move" &&
         showsText linesHelp "Next block" &&
         !(showsText linesHelp "Command line")),
     assertTrue "help scrolled to the end shows the last binding and the position"
-      (showsText linesHelpEnd "Command line" && showsText linesHelpEnd "(66-82/82)" &&
+      (showsText linesHelpEnd "Command line" && showsText linesHelpEnd "(68-84/84)" &&
         !(showsText linesHelpEnd "HELIX keymap")),
     assertTrue "Emacs help scrolls to its own end"
-      (showsText linesEmHelpEnd "Switch to the Helix keymap" &&
-        showsText linesEmHelpEnd "(58-74/74)"),
+      (showsText linesEmHelpEnd "Switch the language" && showsText linesEmHelpEnd "(60-76/76)"),
     assertEq "view fills 24 rows in scrolled help" linesHelpEnd.size 24,
     assertTrue "view fills 80 cols with a result list" (allLinesHaveWidth linesResults 80),
     assertEq "resize updates rendered row count" linesResized.size 35,
@@ -203,17 +285,19 @@ def suite : List (IO Bool) :=
     assertTrue "editing shows the raw markup"
       (showsText linesMarkupEdit "[#A] *bold* and ~code~ [[Page][label]] :home:"),
     assertEq "wording names the keys of the keymap in use"
-      (Wording.notice .helix (.refCopied "x"), Wording.notice .emacs (.refCopied "x"))
+      (Wording.notice .english .helix (.refCopied "x"),
+        Wording.notice .english .emacs (.refCopied "x"))
       ("Copied ((x)) — C-r pastes it while editing a block",
         "Copied ((x)) — C-y pastes it while editing a block"),
     assertEq "wording spells out a curation report"
-      (Wording.notice .helix (.report (.deleted "milk" 2 .keep)))
+      (Wording.notice .english .helix (.report (.deleted "milk" 2 .keep)))
       "Deleted 2 block(s) (yanked): milk",
     assertEq "wording shortens a long heading and names an empty one"
-      (Wording.report (.added (String.ofList (List.replicate 50 'x'))), Wording.report (.added ""))
+      (Wording.report .english (.added (String.ofList (List.replicate 50 'x'))),
+        Wording.report .english (.added ""))
       ("Added: " ++ String.ofList (List.replicate 39 'x') ++ "…", "Added: (empty block)"),
     assertEq "wording of a failed save names the file"
-      (Wording.notice .helix (.saveFailed (.journal today) "disk full"))
+      (Wording.notice .english .helix (.saveFailed (.journal today) "disk full"))
       "Save failed (journals/2026_12_03.org): disk full",
     assertTrue "view shows the session's notice on the status line"
       (showsText lines80x24 "Status: Journal 2026-12-03 Thu — o: new block" &&
@@ -221,5 +305,8 @@ def suite : List (IO Bool) :=
         showsText (linesOf (press em0 [.ctrl 'x'])) "Status: C-x-  [C-s:save"),
     assertTrue "view hints at how to start an empty page"
       (showsText (linesOf (start .helix |> fun s => press s [.char ']'])) "Empty page")]
+
+def suite : List (IO Bool) :=
+  viewSuite ++ localeSuite
 
 end Tests.PresentationSpec

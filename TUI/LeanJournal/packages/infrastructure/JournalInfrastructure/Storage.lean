@@ -161,6 +161,27 @@ def writeFile (root : System.FilePath) (relative : String) (text : String) : IO 
   catch error =>
     return some (toString error)
 
+/-- The text of the regular file `file` directly in `dir`, if there is one that can be
+read: not a symbolic link, not larger than `maxBytes`, and UTF-8. -/
+def readText (dir : System.FilePath) (file : String) (maxBytes : UInt64) : IO (Option String) := do
+  try
+    return String.fromUTF8? (← readRegular (← IO.FS.realPath dir).toString file maxBytes)
+  catch _ =>
+    return none
+
+/-- Write `text` to `file` directly in `dir`, with the care `writeFile` takes: the
+directory is created owner-only when missing, and the file is replaced atomically, never
+through a symbolic link in its place. Returns an error message on failure. -/
+def writeText (dir : System.FilePath) (file : String) (text : String) : IO (Option String) := do
+  try
+    ensureRoot dir
+    -- The directory may be reached through a link of the user's own; the file may not.
+    let resolved ← IO.FS.realPath dir
+    writePrivate resolved.toString s!".{← tempNonce}.tmp" file text.toUTF8
+    return none
+  catch error =>
+    return some (toString error)
+
 /-- The `Vault` port on the graph directory `root`. -/
 def vault (root : System.FilePath) : Vault IO where
   readGraph := readGraph root

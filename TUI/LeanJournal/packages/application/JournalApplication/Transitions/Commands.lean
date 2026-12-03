@@ -22,6 +22,39 @@ def openCommand (s : Session) (prefill : String := "") : Session :=
 def switchKeymap (s : Session) (keymap : Keymap) : Session :=
   (s.enter (s.dialogue.withKeymap keymap)).say (.keymapSwitched keymap)
 
+/-- Adopt new settings and ask for them to be kept for the next run. -/
+private def adopt (s : Session) (preferences : Preferences) (notice : Notice) : Session :=
+  if preferences == s.preferences then s.say notice
+  else ({ s with preferences } : Session).request (.persist preferences) |>.say notice
+
+def switchLanguage (s : Session) (language : Language) : Session :=
+  s.adopt { s.preferences with language } (.languageSwitched language)
+
+def switchTheme (s : Session) (theme : Theme) : Session :=
+  s.adopt { s.preferences with theme } (.themeSwitched theme)
+
+/-- `lang` alone switches to the other language; `lang <name>` selects one. -/
+def chooseLanguage (s : Session) (raw : String) : Session :=
+  if raw.isEmpty then s.switchLanguage s.preferences.language.toggle
+  else
+    match Language.parse? raw with
+    | some language => s.switchLanguage language
+    | none => s.say (.unknownLanguage raw)
+
+/-- `theme` alone picks the next theme; `theme <name>` selects one. -/
+def chooseTheme (s : Session) (raw : String) : Session :=
+  if raw.isEmpty then s.switchTheme s.preferences.theme.next
+  else
+    match Theme.parse? raw with
+    | some theme => s.switchTheme theme
+    | none => s.say (.unknownTheme raw)
+
+/-- The settings were stored, or could not be: only a failure is worth a word. -/
+def onPersisted (s : Session) (error : Option String) : Session :=
+  match error with
+  | some msg => s.say (.settingsNotSaved msg)
+  | none => s
+
 def openHelp (s : Session) : Session :=
   (s.enter (.helping s.keymap)).say .helpShown
 
@@ -50,6 +83,8 @@ def execute (s : Session) (command : Command) : AppState :=
   | .reload => (base.request .rescan).say .reloading
   | .useKeymap keymap => base.switchKeymap keymap
   | .toggleKeymap => base.switchKeymap s.keymap.toggle
+  | .language raw => base.chooseLanguage raw
+  | .theme raw => base.chooseTheme raw
   | .help => base.openHelp
   | .undo => base.curate Curation.undo
   | .redo => base.curate Curation.redo

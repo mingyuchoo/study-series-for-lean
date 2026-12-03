@@ -1,6 +1,7 @@
 import JournalApplication.Contexts.Curation
 import JournalApplication.Data.Results
 import JournalApplication.Machine.Dialogue
+import JournalApplication.Machine.Preferences
 
 namespace JournalApplication
 
@@ -88,6 +89,14 @@ inductive Notice where
   | unknownCommand (raw : String)
   | unrecognisedDate (raw : String)
   | keymapSwitched (keymap : Keymap)
+  | languageSwitched (language : Language)
+  | themeSwitched (theme : Theme)
+  /-- What was typed after `lang` names no language. -/
+  | unknownLanguage (raw : String)
+  /-- What was typed after `theme` names no theme. -/
+  | unknownTheme (raw : String)
+  /-- The settings apply to this run, but could not be stored for the next one. -/
+  | settingsNotSaved (error : String)
   | helpShown
   | helpClosed
   deriving Repr, BEq, DecidableEq

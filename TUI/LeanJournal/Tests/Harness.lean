@@ -104,13 +104,23 @@ def writes (state : AppState) : List String :=
   (sess state).outbox.filterMap fun effect =>
     match effect with
     | .write id _ => some id.path
-    | .rescan => none
+    | .rescan | .persist _ => none
+
+/-- Settings the session has asked to be kept for the next run. -/
+def persists (state : AppState) : List Preferences :=
+  (sess state).outbox.filterMap fun effect =>
+    match effect with
+    | .persist preferences => some preferences
+    | .write _ _ | .rescan => none
+
+def preferences (state : AppState) : Preferences :=
+  (sess state).preferences
 
 /-- Lines of the result list on screen, as worded by the presentation layer (empty when the
 outline is shown). -/
 def hitTexts (state : AppState) : List String :=
   match (sess state).lens with
-  | .results list => list.hits.toList.map JournalPresentation.Wording.hit
+  | .results list => list.hits.toList.map (JournalPresentation.Wording.hit .english)
   | .outline => []
 
 def keymapLabel (state : AppState) : String :=

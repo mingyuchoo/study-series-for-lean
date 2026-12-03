@@ -76,8 +76,9 @@ private def graphLabel (root : System.FilePath) : IO String := do
     return root.toString
 
 /-- Print one static frame of the starting session (for `--snapshot` and non-TTY output). -/
-private def printSnapshot (ports : Ports IO) (keymap : Keymap) (label : String) : IO Unit := do
-  IO.println (Ansi.plain (View.frame (← Program.start ports keymap label)))
+private def printSnapshot (ports : Ports IO) (keymap : Keymap) (label : String)
+    (preferences : Preferences) : IO Unit := do
+  IO.println (Ansi.plain (View.frame (← Program.start ports keymap label preferences)))
 
 def main (args : List String) : IO UInt32 := do
   match Cli.parseArgs args with
@@ -97,6 +98,8 @@ def main (args : List String) : IO UInt32 := do
       | some text => IO.eprintln text
       | none => pure ()
     let label ← graphLabel root
+    let settingsRoots := Cli.settingsRoots env
+    let preferences := Cli.preferences opts (← Config.load settingsRoots)
     let backup := Cli.backupRoot opts env
     -- Files the backup copy could not take, told to the user once the screen is theirs again.
     let backupErrors ← IO.mkRef (#[] : Array String)
@@ -107,16 +110,17 @@ def main (args : List String) : IO UInt32 := do
     let ports : Ports IO :=
       { console := ← Terminal.console View.frame
         oracle := Host.oracle
-        vault }
+        vault
+        settings := Config.settings settingsRoots }
     if opts.snapshot then
-      printSnapshot ports opts.keymap label
+      printSnapshot ports opts.keymap label preferences
       hint
       return 0
     if ← Tty.isTty then
       -- Catch the backup up with what other devices synced since the last run.
       if let some dir := backup then
         backupErrors.modify (· ++ (← Storage.mirror root dir).toArray)
-      Tty.withRawTerminal (Program.run ports opts.keymap label)
+      Tty.withRawTerminal (Program.run ports opts.keymap label preferences)
       hint
       if let some dir := backup then
         let errors ← backupErrors.get
@@ -125,7 +129,7 @@ def main (args : List String) : IO UInt32 := do
           errors.forM fun error => IO.eprintln s!"  {error}"
       return 0
     else
-      printSnapshot ports opts.keymap label
+      printSnapshot ports opts.keymap label preferences
       IO.println ""
       IO.println
           s!"[LeanJournal] Non-interactive terminal detected; showing static preview ({opts.keymap.label} keymap)."

@@ -1,6 +1,7 @@
 import JournalApplication.Machine.Session
 import JournalPresentation.Frame
 import JournalPresentation.Layout
+import JournalPresentation.Theme
 import JournalPresentation.Wording
 
 /-! The view: a pure function from application state to a `Frame`. -/
@@ -77,176 +78,64 @@ private def draftSpans (draft : LineBuffer) (avail : Nat) (style : Style) : List
     { text := sanitize cursor, style := { style with reverse := true } },
     { text := sanitize (String.ofList after), style := style }]
 
-/-- One topic of the key reference: a title and its bindings (keys, what they do), each
-shown on a row of its own. -/
-private structure HelpSection where
-  title : String
-  bindings : List (String × String)
-
-private def helpSectionsFor : Keymap → List HelpSection
-  | .helix =>
-    [{  title := "Move"
-        bindings :=
-          [("j / ↓", "Next block"), ("k / ↑", "Previous block"), ("gg / Home", "First block"),
-            ("ge / End", "Last block"), ("C-d / PgDn", "Half a page down"),
-            ("C-u / PgUp", "Half a page up"), ("C-f", "A page down"), ("C-b", "A page up")] },
-      { title := "Write"
-        bindings :=
-          [("o", "New block below"), ("O", "New block above"),
-            ("a", "Edit the block (append at the end)"),
-            ("i", "Edit the block (insert at the start)"),
-            ("c", "Edit the block (change: start from empty)")] },
-      { title := "While editing"
-        bindings :=
-          [("Enter", "Save and start the next block"), ("Esc", "Save and finish"),
-            ("C-c", "Cancel"), ("Tab", "Indent the block"), ("S-Tab", "Outdent the block"),
-            ("C-w", "Kill the word before the cursor"), ("C-u", "Kill to the start of the line"),
-            ("C-k", "Kill to the end of the line"),
-            ("C-r", "Paste killed text or a copied ((ref))")] },
-      { title := "Structure"
-        bindings :=
-          [("Tab / >", "Indent the subtree"), ("S-Tab / <", "Outdent the subtree"),
-            ("z", "Fold / unfold"), ("Alt+k / Alt+↑", "Move the subtree up"),
-            ("Alt+j / Alt+↓", "Move the subtree down"),
-            ("x / t", "Cycle TODO → DOING → DONE → none")] },
-      { title := "Cut, copy, undo"
-        bindings :=
-          [("d", "Delete (and yank)"), ("Alt+d", "Delete without yanking"), ("y", "Yank"),
-            ("p", "Paste below"), ("P", "Paste above"), ("u", "Undo"), ("U", "Redo")] },
-      { title := "Links"
-        bindings :=
-          [("Enter / gd", "Follow [[link]], #tag or ((block ref))"), ("C-o", "Go back"),
-            ("Y", "Copy a ((ref)) to this block"), ("gR", "References to this block"),
-            ("gr / SPC b", "Backlinks to this page")] },
-      { title := "Pages and journal"
-        bindings :=
-          [("[", "Previous day"), ("]", "Next day"), ("gt", "Today"), ("gp", "Open a page by name"),
-            ("SPC p", "Page index"), ("SPC j", "Journal feed"),
-            ("SPC c", "Show / hide the calendar")] },
-      { title := "Search and tasks"
-        bindings :=
-          [("/ or SPC f", "Search the graph"), ("SPC a", "Agenda (open tasks)"),
-            ("SPC s", "SCHEDULED (2026-12-24, today, +3, none)"),
-            ("SPC d", "DEADLINE (same dates)")] },
-      { title := "Files"
-        bindings :=
-          [(":w / SPC w", "Save the page"), (":wa / SPC W", "Save all pages"),
-            (":wq", "Save and quit"), (":q / SPC q / C-c", "Quit"),
-            (":q!", "Discard changes and quit"), (":page <name>", "Open or create a page"),
-            (":reload", "Re-read the files from disk")] },
-      { title := "Help and keymap"
-        bindings :=
-          [("? / SPC h", "This help"), ("SPC k", "Switch to the Emacs keymap (:keymap emacs)"),
-            (":", "Command line")] }]
-  | .emacs =>
-    [{  title := "Move"
-        bindings :=
-          [("C-n / ↓", "Next block"), ("C-p / ↑", "Previous block"), ("M-< / Home", "First block"),
-            ("M-> / End", "Last block"), ("C-v / PgDn", "A page down"),
-            ("M-v / PgUp", "A page up")] },
-      { title := "Write"
-        bindings :=
-          [("C-o", "New block above"), ("C-c C-a", "New block below"),
-            ("C-c C-e / M-e", "Edit the block")] },
-      { title := "While editing"
-        bindings :=
-          [("Enter", "Save and start the next block"), ("ESC ESC", "Save and finish"),
-            ("C-g", "Cancel"), ("Tab", "Indent the block"), ("S-Tab", "Outdent the block"),
-            ("C-w", "Kill the word before the cursor"), ("C-u", "Kill to the start of the line"),
-            ("C-k", "Kill to the end of the line"),
-            ("C-y", "Paste killed text or a copied ((ref))")] },
-      { title := "Structure"
-        bindings :=
-          [("M-→ / M-f", "Indent the subtree"), ("M-← / M-b", "Outdent the subtree"),
-            ("Tab", "Fold / unfold (org-cycle)"), ("M-p / M-↑", "Move the subtree up"),
-            ("M-n / M-↓", "Move the subtree down"),
-            ("C-c C-t / Space", "Cycle TODO → DOING → DONE → none")] },
-      { title := "Cut, copy, undo"
-        bindings :=
-          [("C-k", "Kill the subtree"), ("M-w", "Copy the subtree"), ("C-y", "Yank below"),
-            ("C-/ or C-x u", "Undo"), ("M-x redo", "Redo")] },
-      { title := "Links"
-        bindings :=
-          [("Enter / C-c C-o", "Follow [[link]], #tag or ((block ref))"), ("M-,", "Go back"),
-            ("C-c l", "Copy a ((ref)) to this block"), ("C-c r", "References to this block"),
-            ("C-c b", "Backlinks to this page")] },
-      { title := "Pages and journal"
-        bindings :=
-          [("C-c C-p", "Previous day"), ("C-c C-n", "Next day"), ("C-c j", "Today"),
-            ("C-x C-f", "Open a page by name"), ("C-x b", "Page index"), ("C-c f", "Journal feed"),
-            ("C-c c", "Show / hide the calendar")] },
-      { title := "Search and tasks"
-        bindings :=
-          [("C-s", "Search the graph"), ("C-c a", "Agenda (open tasks)"),
-            ("C-c C-s", "SCHEDULED (2026-12-24, today, +3, none)"),
-            ("C-c C-d", "DEADLINE (same dates)")] },
-      { title := "Files"
-        bindings :=
-          [("C-x C-s", "Save the page"), ("C-x s", "Save all pages"), ("C-x C-c", "Quit"),
-            ("M-x quit!", "Discard changes and quit"),
-            ("M-x reload", "Re-read the files from disk")] },
-      { title := "Help and keymap"
-        bindings :=
-          [("C-h / C-c ?", "This help"), ("C-c m", "Switch to the Helix keymap (M-x helix-mode)"),
-            ("M-x", "Command line")] }]
-
 /-- Cells of the key column of the reference. -/
 private def helpKeyWidth : Nat :=
   18
 
-/-- Build the key reference rows of a keymap once. -/
-private def buildHelpRows (keymap : Keymap) : Array (List Span) :=
+/-- Build the key reference rows of a keymap in a language. -/
+private def buildHelpRows (language : Language) (keymap : Keymap) : Array (List Span) :=
   let title : List Span :=
-    [{ text := s!"  {keymap.label} keymap (Tab: show the {keymap.toggle.label} keymap)",
-       style := editStyle }]
-  let sectionRows (sec : HelpSection) : List (List Span) :=
+    [{ text := s!"  {Wording.helpTitle language keymap}", style := editStyle }]
+  let sectionRows (sec : Wording.HelpSection) : List (List Span) :=
     [] ::
       [{ text := s!"  {sec.title}", style := { fg := some .cyan, bold := true } }] ::
       sec.bindings.map fun (keys, action) =>
         [{ text := "    " ++ fitWidth keys helpKeyWidth, style := { fg := some .brightWhite } },
           { text := " " ++ action, style := { fg := some .white } }]
-  (title :: (helpSectionsFor keymap).flatMap sectionRows).toArray
+  (title :: (Wording.helpSections language keymap).flatMap sectionRows).toArray
 
-private def helixHelpRows : Array (List Span) :=
-  buildHelpRows .helix
+private def englishHelixHelpRows : Array (List Span) :=
+  buildHelpRows .english .helix
 
-private def emacsHelpRows : Array (List Span) :=
-  buildHelpRows .emacs
+private def englishEmacsHelpRows : Array (List Span) :=
+  buildHelpRows .english .emacs
 
-/-- The key reference of a keymap: precomputed once per keymap. -/
-private def helpRowsFor : Keymap → Array (List Span)
-  | .helix => helixHelpRows
-  | .emacs => emacsHelpRows
+private def koreanHelixHelpRows : Array (List Span) :=
+  buildHelpRows .korean .helix
 
-/-- Rows of a keymap's reference; `Keymap.helpRows` has to agree with it. -/
-def helpRowCount (keymap : Keymap) : Nat :=
-  (helpRowsFor keymap).size
+private def koreanEmacsHelpRows : Array (List Span) :=
+  buildHelpRows .korean .emacs
 
-private def emptyHintFor : Keymap → String
-  | .helix => "  (Empty page — press 'o' to write the first block)"
-  | .emacs => "  (Empty page — press 'C-o' to write the first block)"
+/-- The key reference of a keymap in a language: each is computed once. -/
+private def helpRowsFor : Language → Keymap → Array (List Span)
+  | .english, .helix => englishHelixHelpRows
+  | .english, .emacs => englishEmacsHelpRows
+  | .korean, .helix => koreanHelixHelpRows
+  | .korean, .emacs => koreanEmacsHelpRows
+
+/-- Rows of a keymap's reference; `Keymap.helpRows` has to agree with it in every language. -/
+def helpRowCount (language : Language) (keymap : Keymap) : Nat :=
+  (helpRowsFor language keymap).size
+
+private def language (s : Session) : Language :=
+  s.preferences.language
+
+private def emptyHintFor (s : Session) : String :=
+  s!"  {Wording.emptyHint (language s) s.keymap}"
 
 private def helpBarFor (s : Session) : String :=
-  if let some scroll := s.helpScroll? then
-    let total := s.keymap.helpRows
-    let last := min total (scroll + s.browseSlots)
-    let position := if s.helpScrollLimit == 0 then "" else s!" ({scroll + 1}-{last}/{total})"
-    s!" j/k ↑/↓ C-d/C-u g/G: Scroll{position}  Tab: Other keymap  Esc/q/?: Close"
-  else
-    match s.dialogue.prompt?.map Prompt.isInline, s.dialogue.keymap, s.lens with
-    | some false, .helix, _ =>
-      " :w  :wq  :q  :page <name>  :search <text>  :agenda  :help  (Enter/Esc)"
-    | some false, .emacs, _ =>
-      " M-x save | quit | page <name> | search <text> | agenda | help (C-g)"
-    | some true, .helix, _ =>
-      " Enter:Save+Next Esc:Done C-c:Cancel Tab/S-Tab:Indent C-w/C-u/C-k:Kill"
-    | some true, .emacs, _ =>
-      " Enter:Save+Next ESC ESC:Done C-g:Cancel Tab:Indent C-k/C-y:Kill/Yank"
-    | none, _, .results _ => " ↑/↓ j/k C-n/C-p: Move   Enter: Open   q/Esc/C-g: Close"
-    | none, .helix, .outline =>
-      " j/k o:New a:Edit x:TODO Tab:Indent z:Fold /:Search [ ]:Day :w Save ?:Help"
-    | none, .emacs, .outline =>
-      " C-n/p C-o:New C-c C-e:Edit C-c C-t:TODO C-s:Search C-x C-s:Save C-h:Help"
+  let bar : Wording.Bar :=
+    if let some scroll := s.helpScroll? then
+      let total := s.keymap.helpRows
+      let last := min total (scroll + s.browseSlots)
+      .help (if s.helpScrollLimit == 0 then "" else s!" ({scroll + 1}-{last}/{total})")
+    else
+      match s.dialogue.prompt?.map Prompt.isInline, s.lens with
+      | some false, _ => .command s.keymap
+      | some true, _ => .editing s.keymap
+      | none, .results _ => .results
+      | none, .outline => .outline s.keymap
+  s!" {Wording.bar (language s) bar}"
 
 private def markerStyle : Marker → Style
   | .todo | .later => { fg := some .yellow, bold := true }
@@ -442,7 +331,7 @@ private def outlineRows (s : Session) (innerWidth slots : Nat) : Array Row :=
     let page := s.board.page
     let editing := s.dialogue.prompt?.filter Prompt.isInline
     let library := s.library
-    let resolve : Resolver := fun id => (library.refText? id).map Wording.refText
+    let resolve : Resolver := fun id => (library.refText? id).map (Wording.refText (language s))
     let mut rows : Array Row := #[]
     let mut focusStart := 0
     let mut focusEnd := 0
@@ -463,9 +352,9 @@ private def outlineRows (s : Session) (innerWidth slots : Nat) : Array Row :=
     return window rows focusStart focusEnd slots
 
 /-- The line that opens a day of the journal feed. -/
-private def dayHeader (date : Date) (dirty : Bool) : Row :=
+private def dayHeader (language : Language) (date : Date) (dirty : Bool) : Row :=
   let modified := if dirty then " [+]" else ""
-  ([{ text := s!" {date.title} ({date.weekdayName}){modified}",
+  ([{ text := s!" {Wording.day language date}{modified}",
       style := { fg := some .brightWhite, bold := true } }],
     {})
 
@@ -475,7 +364,7 @@ private def feedRows (s : Session) (date : Date) (innerWidth slots : Nat) : Arra
   Id.run do
     let editing := s.dialogue.prompt?.filter Prompt.isInline
     let library := s.library
-    let resolve : Resolver := fun id => (library.refText? id).map Wording.refText
+    let resolve : Resolver := fun id => (library.refText? id).map (Wording.refText (language s))
     let mut rows : Array Row := #[]
     let mut focusStart := 0
     let mut focusEnd := 0
@@ -491,9 +380,9 @@ private def feedRows (s : Session) (date : Date) (innerWidth slots : Nat) : Arra
       let page := if onBoard then s.board.page else doc.page
       if !onBoard then
         rows := rows.push ([], {})
-      rows := rows.push (dayHeader day doc.dirty)
+      rows := rows.push (dayHeader (language s) day doc.dirty)
       if page.blocks.isEmpty then
-        let hint := if onBoard then emptyHintFor s.keymap else "  (No blocks)"
+        let hint := if onBoard then emptyHintFor s else s!"  {Wording.noBlocks (language s)}"
         rows := rows.push ([{ text := hint, style := mutedStyle }], {})
         if onBoard then
           focusEnd := rows.size
@@ -517,7 +406,7 @@ private def feedRows (s : Session) (date : Date) (innerWidth slots : Nat) : Arra
             focused := true
     return window rows focusStart focusEnd slots
 
-private def resultRows (results : Results) (slots : Nat) : Array Row :=
+private def resultRows (language : Language) (results : Results) (slots : Nat) : Array Row :=
   let totalRows := results.hits.size + 1
   let focusStart := results.selected + 1
   let focusEnd := results.selected + 2
@@ -529,13 +418,13 @@ private def resultRows (results : Results) (slots : Nat) : Array Row :=
       if rowIdx == 0 then
         rows :=
           rows.push
-            ([{ text := s!"  {Wording.listing results.listing} ({results.hits.size})",
+            ([{ text := s!"  {Wording.listing language results.listing} ({results.hits.size})",
                 style := editStyle }],
               {})
       else
         let hitIdx := rowIdx - 1
         if let some hit := results.hits[hitIdx]? then
-          let row : Row := ([{ text := "  " ++ sanitize (Wording.hit hit) }], {})
+          let row : Row := ([{ text := "  " ++ sanitize (Wording.hit language hit) }], {})
           rows := rows.push (if hitIdx == results.selected then highlight row else row)
     return rows
 
@@ -544,15 +433,16 @@ private def resultRows (results : Results) (slots : Nat) : Array Row :=
 private def bodyRows (s : Session) (innerWidth slots : Nat) : Array (List Span) :=
   let rows : Array Row :=
     if let some scroll := s.helpScroll? then
-      ((helpRowsFor s.keymap).extract scroll (scroll + slots)).map fun spans => (spans, {})
+      ((helpRowsFor (language s) s.keymap).extract scroll (scroll + slots)).map fun spans =>
+        (spans, {})
     else
       match s.lens with
-      | .results results => resultRows results slots
+      | .results results => resultRows (language s) results slots
       | .outline =>
         if let some date := s.feedDate? then feedRows s date innerWidth slots
         else
           if s.board.page.blocks.isEmpty then
-            #[([{ text := emptyHintFor s.keymap, style := mutedStyle }], {})]
+            #[([{ text := emptyHintFor s, style := mutedStyle }], {})]
           else outlineRows s innerWidth slots
   (Array.range slots).map fun offset =>
     match rows[offset]? with
@@ -597,12 +487,12 @@ private def calendarRows (s : Session) : Array (List Span) :=
           { base with
             underline := day == s.today
             reverse := s.current.isJournal && day == shown } }
-  let title := s!"{shown.monthName} {shown.year}"
-  let lead := (calendarWidth - min calendarWidth title.length) / 2
+  let title := Wording.month (language s) shown
+  let lead := (calendarWidth - min calendarWidth (displayWidth title)) / 2
   let header : List (List Span) :=
     [[{ text := repeatStr " " lead },
         { text := title, style := { fg := some .brightWhite, bold := true } }],
-      [{ text := " Su Mo Tu We Th Fr Sa", style := borderStyle }]]
+      [{ text := Wording.weekdays (language s), style := borderStyle }]]
   let weeks : List (List Span) :=
     (Date.monthWeeks shown.year shown.month).map fun week =>
       week.foldr (fun day acc => gap :: cell day :: acc) []
@@ -610,16 +500,10 @@ private def calendarRows (s : Session) : Array (List Span) :=
 
 private def summary (s : Session) : String :=
   let doc := s.library.get s.current
-  let name :=
-    match s.current with
-    | .journal date =>
-      let label := if s.feed then "Journal feed" else "Journal"
-      s!"{label}: {date.title} ({date.weekdayName})"
-    | .named name => s!"Page: {name}"
+  let name := Wording.heading (language s) s.feed s.current
   let modified := if doc.dirty then " [+]" else ""
-  let unsaved := s.library.dirtyCount
-  let pending := if unsaved > 0 then s!", {unsaved} unsaved" else ""
-  s!" {name}{modified}  |  {doc.page.size} blocks, {doc.page.openCount} open{pending}  |  {s.keymap.label} · {modeBadge s}"
+  let counts := Wording.counts (language s) doc.page.size doc.page.openCount s.library.dirtyCount
+  s!" {name}{modified}  |  {counts}  |  {s.keymap.label} · {modeBadge s}"
 
 private def commandLine (s : Session) (prompt : Prompt) (innerWidth : Nat) : Line :=
   let style : Style := { fg := some .magenta, bold := true }
@@ -630,8 +514,9 @@ private def commandLine (s : Session) (prompt : Prompt) (innerWidth : Nat) : Lin
   boxLine innerWidth
     ({ text := label, style := style } :: draftSpans prompt.draft (innerWidth - label.length) style)
 
-/-- Lay the session out as styled lines sized to the full terminal `(rows, cols)`. -/
-def lines (s : Session) : Array Line :=
+/-- Lay the session out as styled lines sized to the full terminal `(rows, cols)`, in the
+colours the view is designed in. -/
+private def layout (s : Session) : Array Line :=
   let s := s.sync
   Id.run do
     let rows := s.viewport.rows
@@ -678,7 +563,8 @@ def lines (s : Session) : Array Line :=
     -- Status line, help bar, bottom border
     out :=
       out.push
-        (boxRow innerWidth s!" Status: {sanitize (Wording.notice s.keymap s.notice)}"
+        (boxRow innerWidth
+          s!" {Wording.statusLabel (language s)}{sanitize (Wording.notice (language s) s.keymap s.notice)}"
           { fg := some .green })
     out := out.push (boxRow innerWidth (helpBarFor s) mutedStyle)
     out := out.push [border ("└" ++ repeatStr "─" innerWidth ++ "┘")]
@@ -688,6 +574,11 @@ def lines (s : Session) : Array Line :=
       else
         return (out.extract 0 (rows - 1)).push out.back!
     return out
+
+/-- The session as styled lines sized to the full terminal `(rows, cols)`, in the language
+and the theme the user chose. -/
+def lines (s : Session) : Array Line :=
+  Theming.paint s.preferences.theme (layout s)
 
 /-- The whole screen for a session. -/
 def frame (s : Session) : Frame :=

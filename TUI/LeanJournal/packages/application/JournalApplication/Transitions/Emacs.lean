@@ -54,6 +54,8 @@ private def onCtrlC (s : Session) : Key → AppState
   | .char 'f' => s.toggleFeed
   | .char 'c' => s.toggleCalendar
   | .char 'm' => s.switchKeymap .helix
+  | .char 'L' => s.chooseLanguage ""
+  | .char 'T' => s.chooseTheme ""
   | .char '?' | .char 'h' => s.openHelp
   | .ctrl 'g' | .esc => s.say .keyboardQuit
   | _ => s.say (.emacsUnbound .ctrlC)

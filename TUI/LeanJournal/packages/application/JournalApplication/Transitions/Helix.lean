@@ -29,6 +29,8 @@ private def onSpace (s : Session) : Key → AppState
   | .char 's' => s.openCommand "schedule "
   | .char 'd' => s.openCommand "deadline "
   | .char 'k' => s.switchKeymap s.keymap.toggle
+  | .char 'l' => s.chooseLanguage ""
+  | .char 't' => s.chooseTheme ""
   | .char '?' | .char 'h' => s.openHelp
   | .char 'q' => s.requestQuit
   | .esc | .ctrl 'c' => s.say (.helixCancelled .space)

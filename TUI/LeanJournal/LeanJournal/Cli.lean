@@ -10,6 +10,10 @@ structure Options where
   keymap : Keymap := .helix
   /-- Graph directory given on the command line. -/
   graph : Option String := none
+  /-- Language for this run, instead of the one in the settings file. -/
+  language : Option Language := none
+  /-- Theme for this run, instead of the one in the settings file. -/
+  theme : Option Theme := none
   snapshot : Bool := false
   showHelp : Bool := false
   deriving Repr, BEq
@@ -64,6 +68,18 @@ def backupRoot (opts : Options) (env : Environment) : Option System.FilePath :=
   | none, some _ => if keepsHomeGraph env then none else homeGraph env
   | _, _ => none
 
+/-- The directories `config.toml` is kept in, the one read first leading: the OneDrive
+graph directory (so that the settings follow the user to other devices) and
+`~/.lean-journal`. They do not depend on where the graph is: settings belong to the user,
+not to a graph. -/
+def settingsRoots (env : Environment) : List System.FilePath :=
+  (oneDriveGraph env).toList ++ (homeGraph env).toList
+
+/-- The settings of this run: those of the settings file, unless the command line names
+a language or a theme. -/
+def preferences (opts : Options) (stored : Preferences) : Preferences :=
+  { language := opts.language.getD stored.language, theme := opts.theme.getD stored.theme }
+
 /-- What to tell the user when the graph stays in `~/.lean-journal` although OneDrive is
 available: where the OneDrive graph would be, so that they can copy the data there. -/
 def migrationHint (opts : Options) (env : Environment) : Option String :=
@@ -87,9 +103,20 @@ def usageText : String :=
       "  --keymap <helix|emacs>  Select initial keybinding profile (default: helix)",
       "  --helix                 Start with Helix Editor keybindings",
       "  --emacs                 Start with Emacs keybindings",
+      "  --lang <en|ko>          Language of the interface for this run",
+      "  --theme <system|light|dark>",
+      "                          Colours for this run (system: the terminal's own)",
       "  --snapshot              Print a static rendered frame and exit",
       "  -h, --help              Show this help message", "",
-      "Files are written only on explicit save (:w / C-x C-s), as Logseq-compatible .org files."]
+      "Files are written only on explicit save (:w / C-x C-s), as Logseq-compatible .org files.",
+      "The language and theme chosen inside the application (lang, theme) are kept in",
+      "config.toml in <OneDrive>/Documents/.lean-journal and in ~/.lean-journal."]
+
+private def unknownLanguage (val : String) : String :=
+  s!"Unknown language '{val}'. Expected 'en' or 'ko'."
+
+private def unknownTheme (val : String) : String :=
+  s!"Unknown theme '{val}'. Expected 'system', 'light' or 'dark'."
 
 def parseArgs (args : List String) : Except String Options :=
   go args {}
@@ -104,7 +131,18 @@ where go : List String → Options → Except String Options
       match Keymap.parse? val with
       | some km => go rest { opts with keymap := km }
       | none => .error s!"Unknown keymap '{val}'. Expected 'helix' or 'emacs'."
+    | "--lang" :: val :: rest, opts =>
+      match Language.parse? val with
+      | some language => go rest { opts with language := some language }
+      | none => .error (unknownLanguage val)
+    | "--theme" :: val :: rest, opts =>
+      match Theme.parse? val with
+      | some theme => go rest { opts with theme := some theme }
+      | none => .error (unknownTheme val)
     | "--graph" :: val :: rest, opts => go rest { opts with graph := some val }
+    | ["--lang"], _ => .error "Missing value after '--lang'. Expected 'en' or 'ko'."
+    | ["--theme"], _ =>
+      .error "Missing value after '--theme'. Expected 'system', 'light' or 'dark'."
     | ["--graph"], _ => .error "Missing directory after '--graph'."
     | ["--keymap"], _ => .error "Missing value after '--keymap'. Expected 'helix' or 'emacs'."
     | arg :: rest, opts =>
@@ -117,7 +155,19 @@ where go : List String → Options → Except String Options
         if arg.startsWith "--graph=" then
           go rest { opts with graph := some (String.ofList (arg.toList.drop 8)) }
         else
-          if arg.startsWith "-" then .error s!"Unknown option '{arg}'. Use --help for usage."
-          else go rest { opts with graph := some arg }
+          if arg.startsWith "--lang=" then
+            let val := String.ofList (arg.toList.drop 7)
+            match Language.parse? val with
+            | some language => go rest { opts with language := some language }
+            | none => .error (unknownLanguage val)
+          else
+            if arg.startsWith "--theme=" then
+              let val := String.ofList (arg.toList.drop 8)
+              match Theme.parse? val with
+              | some theme => go rest { opts with theme := some theme }
+              | none => .error (unknownTheme val)
+            else
+              if arg.startsWith "-" then .error s!"Unknown option '{arg}'. Use --help for usage."
+              else go rest { opts with graph := some arg }
 
 end LeanJournal.Cli

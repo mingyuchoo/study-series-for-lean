@@ -22,7 +22,29 @@ def suite : List (IO Bool) :=
   let synced : Cli.Environment := { home := some "/home/me", oneDrive := some "/cloud" }
   let cloudGraph := (("/cloud" : System.FilePath)) / "Documents" / ".lean-journal"
   let homeGraph := (("/home/me" : System.FilePath)) / ".lean-journal"
-  [assertEq "no arguments mean the Helix keymap" (parsed []).keymap .helix,
+  [assertEq "--lang and --theme select the settings of the run"
+      ((parsed ["--lang", "ko", "--theme=dark"]).language,
+        (parsed ["--lang=ko", "--theme", "dark"]).theme)
+      (some .korean, some .dark),
+    assertTrue "an unknown language or theme is rejected"
+      (rejected ["--lang", "xx"] && rejected ["--theme=neon"] && rejected ["--lang"] &&
+        rejected ["--theme"]),
+    assertEq "the command line wins over the settings file, setting by setting"
+      (Cli.preferences { theme := some .light } { language := .korean, theme := .dark })
+      { language := .korean, theme := .light },
+    assertEq "without options the settings file decides"
+      (Cli.preferences {} { language := .korean, theme := .dark })
+      { language := .korean, theme := .dark },
+    assertEq "settings are kept in the OneDrive graph directory and in ~/.lean-journal"
+      (Cli.settingsRoots synced) [cloudGraph, homeGraph],
+    assertEq "settings stay in both places whichever graph is in use"
+      (Cli.settingsRoots
+        { synced with
+          graph := some "/env", homeHasGraph := true })
+      [cloudGraph, homeGraph],
+    assertEq "without OneDrive the settings are kept in ~/.lean-journal alone"
+      (Cli.settingsRoots { home := some "/home/me" }) [homeGraph],
+    assertEq "no arguments mean the Helix keymap" (parsed []).keymap .helix,
     assertEq "--emacs selects the Emacs keymap" (parsed ["--emacs"]).keymap .emacs,
     assertEq "--keymap=emacs selects the Emacs keymap" (parsed ["--keymap=emacs"]).keymap .emacs,
     assertEq "a positional argument names the graph" (parsed ["notes"]).graph (some "notes"),

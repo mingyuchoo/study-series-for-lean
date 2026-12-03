@@ -29,6 +29,7 @@ def step (state : AppState) (event : Event) : AppState :=
   | _, .inputClosed => .halted
   | state, .resized viewport => (state.mapSession ({ · with viewport })).normalize
   | state, .scanned files => (state.mapSession (·.onScanned files)).normalize
+  | state, .persisted error => (state.mapSession (·.onPersisted error)).normalize
   | .running session, .written id page error =>
     (AppState.running (session.onWritten id page error)).normalize
   | .closing session, .written id page error => (session.onClosingWrite id page error).normalize

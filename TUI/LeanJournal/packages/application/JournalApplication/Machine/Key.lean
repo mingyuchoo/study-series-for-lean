@@ -1,4 +1,5 @@
 import JournalApplication.Data.Viewport
+import JournalApplication.Machine.Preferences
 import JournalDomain
 
 namespace JournalApplication
@@ -40,6 +41,8 @@ inductive Event where
   | written (id : PageId) (page : Page) (error : Option String)
   /-- A `rescan` effect finished with the graph's `(path, text)` pairs. -/
   | scanned (files : List (String × String))
+  /-- A `persist` effect finished; `error` is `none` on success. -/
+  | persisted (error : Option String)
   deriving Repr, BEq, DecidableEq
 
 /-- Output alphabet: what the pure machine asks the outside world to do. -/
@@ -48,6 +51,8 @@ inductive Effect where
   | write (id : PageId) (page : Page)
   /-- Read every file of the graph again. -/
   | rescan
+  /-- Keep the user's settings for the next run. -/
+  | persist (preferences : Preferences)
   deriving Repr, BEq, DecidableEq
 
 end JournalApplication

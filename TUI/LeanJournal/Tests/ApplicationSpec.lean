@@ -9,7 +9,7 @@ open JournalApplication JournalDomain
 /-- Compile-time proof: the initial session satisfies the cursor invariant for any graph. -/
 example (files : List (String × String)) :
     (Session.initial { rows := 24, cols := 80 } .helix today files "g").Valid :=
-  Session.initial_valid _ _ _ _ _
+  Session.initial_valid _ _ _ _ _ _
 
 /-- Compile-time proof: every event preserves the cursor invariant. -/
 example (state : AppState) (event : Event) : (step state event).Valid :=
@@ -182,7 +182,7 @@ private def savingSuite : List (IO Bool) :=
       ((sess saving).outbox.map fun effect =>
         match effect with
         | .write _ page => Org.render page
-        | .rescan => "")
+        | .rescan | .persist _ => "")
       [journalText.replace "TODO buy" "DOING buy"],
     assertTrue "a successful write makes the page clean" !(isDirty saved),
     assertTrue "a failed write keeps the page dirty" (isDirty failed),
@@ -497,6 +497,7 @@ private structure Script where
   cleared : Nat := 0
   last : Option Session := none
   written : List (String × String) := []
+  stored : List Preferences := []
 
 /-- `Ports` implemented in the `StateM` monad: no IO involved. -/
 private def scriptedPorts (viewport : Viewport) : Ports (StateM Script) where
@@ -518,6 +519,10 @@ private def scriptedPorts (viewport : Viewport) : Ports (StateM Script) where
       writeFile := fun path text =>
         modifyGet fun script =>
           (none, { script with written := script.written ++ [(path, text)] }) }
+  settings :=
+    {
+      save := fun preferences =>
+        modifyGet fun script => (none, { script with stored := script.stored ++ [preferences] }) }
 
 private def runScript (signals : List Signal) : Script :=
   ((Program.run (scriptedPorts { rows := 24, cols := 80 }) .helix).run { signals := signals }).2
@@ -531,7 +536,10 @@ private def programSuite : List (IO Bool) :=
   let resized := runScript [.resized]
   let wrote :=
     runScript (keys "ohi" ++ [.key .esc] ++ keys ":wq" ++ [.key .enter, .key (.char 'j')])
-  [assertEq "Program re-renders only when the state changed" navigated.presented 3,
+  let themed := runScript (keys ":theme dark" ++ [.key .enter] ++ keys " l")
+  [assertEq "Program performs the persist effect each time a setting changes" themed.stored
+      [{ theme := .dark }, { language := .korean, theme := .dark }],
+    assertEq "Program re-renders only when the state changed" navigated.presented 3,
     assertEq "Program loads the graph and presents the latest session"
       (navigated.last.map fun session => session.board.selected) (some 2),
     assertEq "Program stops reading input after quit" quit.signals.length 1,
@@ -542,8 +550,67 @@ private def programSuite : List (IO Bool) :=
           "* TODO buy milk [[Groceries]]\n* hi\n" ++ (journalText.splitOn "]]\n").getD 1 "")],
     assertEq "Program halts after :wq succeeded" wrote.signals.length 1]
 
+private def preferencesSuite : List (IO Bool) :=
+  let korean := cmd hx0 "lang ko"
+  let dark := cmd hx0 "theme dark"
+  let failed := step korean (.persisted (some "disk full"))
+  [assertEq "the application starts in English with the system theme" (preferences hx0) {},
+    assertEq ":lang ko selects Korean and asks for it to be kept"
+      (preferences korean, persists korean, (sess korean).notice)
+      ({ language := .korean }, [{ language := .korean }], .languageSwitched .korean),
+    assertEq ":lang alone switches to the other language and back"
+      ((preferences (cmd hx0 "lang")).language, (preferences (cmd korean "lang")).language)
+      (.korean, .english),
+    assertEq "SPC l switches the language" (preferences (press hx0 [.char ' ', .char 'l'])).language
+      .korean,
+    assertEq "C-c L switches the language under Emacs"
+      (preferences (press em0 [.ctrl 'c', .char 'L'])).language .korean,
+    assertEq "M-x language korean spells the language out"
+      (preferences (mx em0 "language korean")).language .korean,
+    assertEq "an unknown language changes nothing and is reported"
+      (preferences (cmd hx0 "lang xx"), persists (cmd hx0 "lang xx"),
+        (sess (cmd hx0 "lang xx")).notice)
+      ({}, [], .unknownLanguage "xx"),
+    assertEq ":theme dark selects the dark theme and asks for it to be kept"
+      (preferences dark, persists dark, (sess dark).notice)
+      ({ theme := .dark }, [{ theme := .dark }], .themeSwitched .dark),
+    assertEq "SPC t goes through the themes: system, light, dark, system"
+      ((preferences (press hx0 [.char ' ', .char 't'])).theme,
+        (preferences (press hx0 [.char ' ', .char 't', .char ' ', .char 't'])).theme,
+        (preferences
+            (press hx0 [.char ' ', .char 't', .char ' ', .char 't', .char ' ', .char 't'])).theme)
+      (.light, .dark, .system),
+    assertEq "C-c T picks the next theme under Emacs"
+      (preferences (press em0 [.ctrl 'c', .char 'T'])).theme .light,
+    assertEq "an unknown theme changes nothing and is reported"
+      (preferences (cmd hx0 "theme neon"), (sess (cmd hx0 "theme neon")).notice)
+      ({}, .unknownTheme "neon"),
+    assertEq "selecting the setting already in use writes nothing"
+      (persists (cmd hx0 "theme system")) [],
+    assertEq "both settings are kept together" (persists (cmd korean "theme light")).getLast?
+      (some { language := .korean, theme := .light }),
+    assertEq "a failure to keep the settings is reported and leaves them in use"
+      ((sess failed).notice, preferences failed)
+      (.settingsNotSaved "disk full", { language := .korean }),
+    assertEq "keeping the settings successfully leaves the notice alone"
+      (sess (step korean (.persisted none))).notice (.languageSwitched .korean),
+    assertEq "the settings file round-trips every combination"
+      ([Language.english, .korean].flatMap fun language =>
+        [Theme.system, .light, .dark].map fun theme =>
+          let prefs : Preferences := { language, theme }
+          Preferences.ofToml prefs.toToml == prefs)
+      (List.replicate 6 true),
+    assertEq "the settings file is read leniently"
+      (Preferences.ofToml
+        "# mine\r\n  theme='dark'   # at night\r\nlanguage = ko\nfont = \"big\"\n[other]\ntheme = \"light\"\n")
+      { language := .korean, theme := .dark },
+    assertEq "values that are not understood leave the defaults"
+      (Preferences.ofToml "language = \"tlh\"\ntheme = 7\nnonsense\n") {},
+    assertEq "an empty settings file means the defaults" (Preferences.ofToml "") {}]
+
 def suite : List (IO Bool) :=
-  outlineSuite ++ graphSuite ++ savingSuite ++ emacsSuite ++ blockRefSuite ++ feedSuite ++
+  preferencesSuite ++ outlineSuite ++ graphSuite ++ savingSuite ++ emacsSuite ++ blockRefSuite ++
+    feedSuite ++
     machineSuite ++
     contextSuite ++
     programSuite

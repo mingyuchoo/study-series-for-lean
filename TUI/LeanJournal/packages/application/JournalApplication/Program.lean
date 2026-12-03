@@ -13,6 +13,8 @@ def perform (ports : Ports m) : Effect → m Event
     return .written id page error
   | .rescan => do
     return .scanned (← ports.vault.readGraph)
+  | .persist preferences => do
+    return .persisted (← ports.settings.save preferences)
 
 /-- The imperative shell: perform pending effects, read a signal, run the pure `step`,
 present the result. Re-renders only when the state changed. All effects go through `ports`. -/
@@ -44,15 +46,17 @@ partial def loop (ports : Ports m) (state : AppState) (needsRender : Bool := tru
         loop ports state false
 
 /-- The session the application starts with: today's journal of the graph on disk. -/
-def start (ports : Ports m) (keymap : Keymap := .helix) (graph : String := "") : m Session := do
+def start (ports : Ports m) (keymap : Keymap := .helix) (graph : String := "")
+    (preferences : Preferences := {}) : m Session := do
   let viewport ← ports.console.viewport
   let today ← ports.oracle.today
   let files ← ports.vault.readGraph
   let seed ← ports.oracle.entropy
-  return { Session.initial viewport keymap today files graph with seed := seed }
+  return { Session.initial viewport keymap today files graph preferences with seed := seed }
 
 /-- Load the graph and run a session until it halts. -/
-def run (ports : Ports m) (keymap : Keymap := .helix) (graph : String := "") : m Unit := do
-  loop ports (.running (← start ports keymap graph))
+def run (ports : Ports m) (keymap : Keymap := .helix) (graph : String := "")
+    (preferences : Preferences := {}) : m Unit := do
+  loop ports (.running (← start ports keymap graph preferences))
 
 end JournalApplication.Program
