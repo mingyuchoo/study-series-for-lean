@@ -1,9 +1,12 @@
 import JournalApplication.Contexts.Composition
 import JournalApplication.Contexts.Curation
 import JournalApplication.Contexts.Inquiry
+import JournalApplication.Contexts.Navigation
+import JournalApplication.Contexts.Publication
 import JournalApplication.Data.Viewport
 import JournalApplication.Machine.Dialogue
 import JournalApplication.Machine.Key
+import JournalApplication.Machine.Notice
 
 namespace JournalApplication
 
@@ -20,7 +23,8 @@ def Lens.normalize : Lens → Lens
   | .results list => .results list.normalize
 
 /-- Everything a running application knows. Purely data: behaviour lives in the
-contexts (`Curation`, `Composition`, `Inquiry`) and in the transition functions. -/
+contexts (`Curation`, `Composition`, `Inquiry`, `Navigation`, `Publication`) and in the
+transition functions. -/
 structure Session where
   /-- The day the application was started on. -/
   today : Date
@@ -38,7 +42,8 @@ structure Session where
   trail : List PageId := []
   lens : Lens := .outline
   dialogue : Dialogue
-  status : String := "Ready"
+  /-- What to tell the user about the last transition. -/
+  notice : Notice := .ready
   viewport : Viewport := {}
   /-- Effects waiting to be performed by the imperative shell. -/
   outbox : List Effect := []
@@ -70,6 +75,14 @@ abbrev BlockCuration :=
 /-- The `Composition` context with the session's concrete role players. -/
 abbrev TextComposition :=
   Composition KillRing
+
+/-- The `Navigation` context with the session's concrete role players. -/
+abbrev PageNavigation :=
+  Navigation Library (List PageId)
+
+/-- The `Publication` context with the session's concrete role player. -/
+abbrev GraphPublication :=
+  Publication Library
 
 namespace Session
 
@@ -111,17 +124,13 @@ def initial (viewport : Viewport := {}) (keymap : Keymap := .helix) (today : Dat
     (files : List (String × String) := []) (graph : String := "") : Session :=
   let library := Library.ofFiles files
   let doc := library.get (.journal today)
-  let hint :=
-    match keymap with
-    | .helix => "o: new block  :w save  ? help"
-    | .emacs => "C-o: new block  C-x C-s save  C-h help"
   ({    today := today
         graph := graph
         library := library
         current := doc.id
         board := { page := doc.page }
         dialogue := .browsing keymap
-        status := s!"Journal {today.iso} {today.weekdayName} — {hint}"
+        notice := .welcome today
         viewport := viewport } : Session).normalize
 
 theorem initial_valid (viewport : Viewport) (keymap : Keymap) (today : Date)
@@ -131,9 +140,9 @@ theorem initial_valid (viewport : Viewport) (keymap : Keymap) (today : Date)
 
 /-! ### Small state updates -/
 
-/-- Set the status line. -/
-def say (s : Session) (msg : String) : Session :=
-  { s with status := msg }
+/-- Tell the user something. -/
+def say (s : Session) (notice : Notice) : Session :=
+  { s with notice := notice }
 
 /-- Move the dialogue state machine to `dialogue`. -/
 def enter (s : Session) (dialogue : Dialogue) : Session :=
@@ -172,10 +181,6 @@ def halfPageStep (s : Session) : Nat :=
 def document (s : Session) : Document :=
   s.sync.library.get s.current
 
-/-- Pages with unsaved changes. -/
-def dirtyDocs (s : Session) : Array Document :=
-  s.sync.library.dirtyDocs
-
 /-! ### The journal feed -/
 
 /-- The day on the board, while the journal feed is showing. -/
@@ -190,14 +195,12 @@ def feedDays (s : Session) : List Date :=
 
 /-- The feed's next day below (`older`) or above the one on the board. -/
 def feedNeighbour? (s : Session) (older : Bool) : Option Date :=
-  s.feedDate?.bind fun date =>
-    if older then s.feedDays.find? (·.toNat < date.toNat)
-    else (s.feedDays.filter (·.toNat > date.toNat)).getLast?
+  s.feedDate?.bind fun date => Inquiry.neighbourDay? s.feedDays date older
 
 /-! ### Binding session data to DCI contexts -/
 
 /-- Run a `Curation` interaction with the board, history and register playing its roles,
-then report the outcome on the status line. -/
+then report the outcome as a notice. -/
 def curate (s : Session) (interaction : BlockCuration → BlockCuration × Report) : Session :=
   let (after, report) :=
     interaction { outline := s.board, timeline := s.history, register := s.register }
@@ -205,7 +208,7 @@ def curate (s : Session) (interaction : BlockCuration → BlockCuration × Repor
     board := after.outline
     history := after.timeline
     register := after.register
-    status := report.describe }
+    notice := .report report }
 
 /-- Run a `Composition` interaction on an open prompt, with the session's kill ring. -/
 def compose (s : Session) (prompt : Prompt) (interaction : TextComposition → TextComposition) :
@@ -220,6 +223,18 @@ def compose? (s : Session) (prompt : Prompt)
     (interaction : TextComposition → Option TextComposition) : Option Session :=
   (interaction { draft := prompt.draft, killRing := s.killRing }).map fun after =>
     s.compose prompt fun _ => after
+
+/-- The `Navigation` context over the session's library (brought up to date) and trail. -/
+def navigation (s : Session) : PageNavigation :=
+  { archive := s.sync.library, trail := s.trail, here := s.current }
+
+/-- The `Publication` context over the session's library (brought up to date). -/
+def publication (s : Session) : GraphPublication :=
+  { archive := s.sync.library }
+
+/-- Pages with unsaved changes. -/
+def dirtyDocs (s : Session) : Array Document :=
+  s.publication.drafts
 
 end Session
 

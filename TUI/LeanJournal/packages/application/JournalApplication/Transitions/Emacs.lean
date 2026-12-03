@@ -1,11 +1,8 @@
-import JournalApplication.Transitions.Actions
+import JournalApplication.Transitions.Commands
 
 /-! Pure transition functions of the Emacs keymap: one function per `EmacsMode` state. -/
 
 namespace JournalApplication.Emacs
-
-private def newBlockHint : String :=
-  "New block — Enter: save and continue, C-g: cancel"
 
 /-- `M-<c>`, reached either as `Alt+<c>` or as `ESC` followed by `<c>`. -/
 private def onMeta (s : Session) (c : Char) : AppState :=
@@ -21,7 +18,7 @@ private def onMeta (s : Session) (c : Char) : AppState :=
   | 'f' => s.curate Curation.indent
   | 'b' => s.curate Curation.outdent
   | ',' => s.goBack
-  | _ => s.say s!"M-{c} is undefined"
+  | _ => s.say (.metaUndefined c)
 
 /-- `C-x` was pressed: waiting for the rest of the chord. -/
 private def onCtrlX (s : Session) : Key → AppState
@@ -32,16 +29,16 @@ private def onCtrlX (s : Session) : Key → AppState
   | .char 'b' | .ctrl 'b' => s.showPages
   | .char 'u' => s.curate Curation.undo
   | .char 'k' => s.curate (Curation.delete true)
-  | .char 'a' => s.startInsert true newBlockHint
+  | .char 'a' => s.startInsert true .newBlock
   | .char 'e' => s.startEdit true
-  | .char 'h' => s.openHelp "Showing Emacs keybinding reference"
-  | .ctrl 'g' | .esc => s.say "Quit (C-g)"
-  | _ => s.say "C-x sequence undefined"
+  | .char 'h' => s.openHelp
+  | .ctrl 'g' | .esc => s.say .keyboardQuit
+  | _ => s.say (.emacsUnbound .ctrlX)
 
 /-- `C-c` was pressed: waiting for the rest of the chord. -/
 private def onCtrlC (s : Session) : Key → AppState
   | .ctrl 't' | .char 't' => s.curate Curation.cycle
-  | .ctrl 'a' => s.startInsert true newBlockHint
+  | .ctrl 'a' => s.startInsert true .newBlock
   | .char 'a' => s.showAgenda
   | .ctrl 'e' | .char 'e' => s.startEdit true
   | .ctrl 'k' => s.curate (Curation.delete true)
@@ -56,9 +53,9 @@ private def onCtrlC (s : Session) : Key → AppState
   | .char 'j' => s.goToday
   | .char 'f' => s.toggleFeed
   | .char 'm' => s.switchKeymap .helix
-  | .char '?' | .char 'h' => s.openHelp "Showing Emacs keybinding help"
-  | .ctrl 'g' | .esc => s.say "Quit (C-g)"
-  | _ => s.say "C-c sequence undefined"
+  | .char '?' | .char 'h' => s.openHelp
+  | .ctrl 'g' | .esc => s.say .keyboardQuit
+  | _ => s.say (.emacsUnbound .ctrlC)
 
 /-- `ESC` was pressed in the outline: the next key is read as a Meta chord. -/
 private def onEsc (s : Session) : Key → AppState
@@ -67,8 +64,8 @@ private def onEsc (s : Session) : Key → AppState
   | .down => s.curate Curation.moveDown
   | .right => s.curate Curation.indent
   | .left => s.curate Curation.outdent
-  | .ctrl 'g' | .esc => s.say "Quit"
-  | _ => s.say "ESC sequence undefined"
+  | .ctrl 'g' | .esc => s.say .prefixQuit
+  | _ => s.say (.emacsUnbound .esc)
 
 /-- The outline with no prefix key pending. -/
 private def onList (s : Session) : Key → AppState
@@ -78,27 +75,21 @@ private def onList (s : Session) : Key → AppState
   | .pageUp => s.move false s.pageStep
   | .home => s.selectFirst
   | .endKey => s.selectLast
-  | .ctrl 'l' => s.say "Recentered (C-l)"
+  | .ctrl 'l' => s.say .recentered
   | .enter => s.follow
   | .char ' ' => s.curate Curation.cycle
   | .tab => s.curate Curation.fold
   | .backTab => s.curate Curation.outdent
-  | .ctrl 'o' => s.startInsert false newBlockHint
+  | .ctrl 'o' => s.startInsert false .newBlock
   | .ctrl 'k' => s.curate (Curation.delete true)
   | .ctrl 'y' => s.curate (Curation.paste true)
   | .ctrl '/' => s.curate Curation.undo
   | .ctrl 's' => s.openCommand "search "
-  | .ctrl 'g' => s.say "Quit (C-g)"
-  | .ctrl 'h' => s.openHelp "Showing Emacs keybinding reference"
-  | .ctrl 'x' =>
-    (s.enter (.emacs (.list .ctrlX))).say
-      "C-x-  [C-s:save  s:save all  C-f:find page  b:pages  u:undo  a:add  e:edit  C-c:quit]"
-  | .ctrl 'c' =>
-    (s.enter (.emacs (.list .ctrlC))).say
-      "C-c-  [C-t:todo C-a:add C-e:edit C-s:sched C-o:follow b:backlinks a:agenda l:copy ref r:refs]"
-  | .esc =>
-    (s.enter (.emacs (.list .esc))).say
-      "ESC-  [x:M-x  <:first  >:last  v:pgup  w:copy  e:edit  p/n:move  f/b:indent  ,:back]"
+  | .ctrl 'g' => s.say .keyboardQuit
+  | .ctrl 'h' => s.openHelp
+  | .ctrl 'x' => (s.enter (.emacs (.list .ctrlX))).say (.emacsPending .ctrlX)
+  | .ctrl 'c' => (s.enter (.emacs (.list .ctrlC))).say (.emacsPending .ctrlC)
+  | .esc => (s.enter (.emacs (.list .esc))).say (.emacsPending .esc)
   | .alt c => onMeta s c
   | .altUp => s.curate Curation.moveUp
   | .altDown => s.curate Curation.moveDown
@@ -110,16 +101,14 @@ private def onMinibufferMeta (s : Session) (prompt : Prompt) : Key → AppState
   | .char 'f' => s.compose prompt (·.edit LineBuffer.moveWordForward)
   | .char 'd' => s.compose prompt (·.kill LineBuffer.killWordForward)
   | .backspace | .ctrl 'h' => s.compose prompt (·.kill LineBuffer.killWordBackward)
-  | .esc => s.leavePrompt prompt "Quit (ESC ESC)"
-  | .ctrl 'g' => s.cancelPrompt prompt "Quit (C-g)"
+  | .esc => s.leavePrompt prompt .escapeQuit
+  | .ctrl 'g' => s.cancelPrompt prompt .keyboardQuit
   | _ => s.enter (.prompting .emacs prompt)
 
 /-- Minibuffer (block text or `M-x` command) with no prefix pending. -/
 private def onMinibuffer (s : Session) (prompt : Prompt) : Key → AppState
-  | .ctrl 'g' => s.cancelPrompt prompt "Quit (C-g)"
-  | .esc =>
-    (s.enter (.emacs (.minibuffer prompt true))).say
-      "ESC-  [b:word-back  f:word-fwd  d:kill-word  Bksp:back-kill  ESC:done  C-g:cancel]"
+  | .ctrl 'g' => s.cancelPrompt prompt .keyboardQuit
+  | .esc => (s.enter (.emacs (.minibuffer prompt .esc))).say .minibufferPending
   | .ctrl 'b' => s.compose prompt (·.edit LineBuffer.moveLeft)
   | .ctrl 'f' => s.compose prompt (·.edit LineBuffer.moveRight)
   | .ctrl 'y' => s.compose prompt (·.yank (Session.inputLimit prompt))
@@ -138,8 +127,8 @@ def step (s : Session) (mode : EmacsMode) (key : Key) : AppState :=
   | .list .ctrlX => onCtrlX s.browse key
   | .list .ctrlC => onCtrlC s.browse key
   | .list .esc => onEsc s.browse key
-  | .minibuffer prompt false => onMinibuffer s prompt key
-  | .minibuffer prompt true => onMinibufferMeta s prompt key
+  | .minibuffer prompt .idle => onMinibuffer s prompt key
+  | .minibuffer prompt .esc => onMinibufferMeta s prompt key
   | .help => onHelp s key
 
 end JournalApplication.Emacs

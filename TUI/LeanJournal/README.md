@@ -220,29 +220,34 @@ LeanJournal/                      워크스페이스 루트 = 컴포지션 루�
 | 패키지 | 순수성 | 역할 |
 | :--- | :--- | :--- |
 | `JournalDomain` | 순수 | 값 객체 `Date`, 엔티티 `Block`/`Marker`, 애그리거트 `Page`(아웃라인 연산), `Org`(파서·직렬화기), `Link`(페이지·블록 참조 추출), `Uuid`(블록 id), `PageId`(페이지 ↔ 파일 경로) |
-| `JournalApplication` | 순수 | 유스케이스. DCI의 Data·Role·Context, ADT 상태 머신과 전이 함수 `step`, 이펙트 요청(`Effect`), 포트(`Ports m`), 포트 위에서 도는 루프 `Program` |
-| `JournalPresentation` | 순수 | 뷰. `Session → Frame` (장치 독립적인 스타일 있는 줄 목록), 전각 문자 폭 계산 |
+| `JournalApplication` | 순수 | 유스케이스. DCI의 Data·Role·Context, ADT 상태 머신과 전이 함수 `step`, 이펙트 요청(`Effect`), 장치별로 나눈 포트(`Console`·`Oracle`·`Vault`를 묶은 `Ports m`), 포트 위에서 도는 루프 `Program` |
+| `JournalPresentation` | 순수 | 뷰. `Session → Frame` (장치 독립적인 스타일 있는 줄 목록), 전각 문자 폭 계산, UI 문구(`Wording`: `Notice`·`Report` → 글) |
 | `JournalTerminal` | 순수 | 터미널 와이어 프로토콜. 바이트 → `Key` 디코더(상태 머신 `KeyDecoder.step`, UTF-8 포함), `Frame → ANSI` 인코더 |
-| `JournalInfrastructure` | 부수효과 | `native/tty.c` termios FFI(`Tty`), `native/clock.c` 날짜 FFI와 난수(`Host`), 그래프 디렉터리 읽기·쓰기(`Storage`), `Ports IO` 구현(`Terminal`). 판단 로직 없이 읽고 쓰기만 합니다 |
+| `JournalInfrastructure` | 부수효과 | 포트마다 어댑터 하나: `Terminal`(`Console IO`, `native/tty.c` termios FFI인 `Tty` 위에서), `Host`(`Oracle IO`, `native/clock.c` 날짜 FFI와 난수), `Storage`(`Vault IO`, 그래프 디렉터리 읽기·쓰기). 어댑터끼리는 서로 모르고 `Main`이 `Ports IO`로 묶습니다. 판단 로직 없이 읽고 쓰기만 합니다 |
 
 ### 설계 원칙과 코드 대응
 
 - **도메인 주도 설계**: [packages/domain](packages/domain) 은 키맵·터미널·파일 시스템을 전혀 모릅니다. `Page`는 블록을 파일에 적힌 순서대로 평평하게 담고 깊이는 `level`로 나타냅니다(Org 파일과 같은 표현). 서브트리는 "뒤따르는, 더 깊은 블록들"이며 모든 연산은 전함수이고, 적용할 수 없으면 `Option`으로 거절합니다.
 - **DCI (Data · Context · Interaction)**
   - *Data* ([Data/](packages/application/JournalApplication/Data)): `Board`(페이지 + 커서), `Library`(메모리에 올린 그래프 전체), `Results`, `History`, `KillRing`, `LineBuffer`
-  - *Role* ([Roles/](packages/application/JournalApplication/Roles)): `Outliner`(커서가 있는 아웃라인), `Timeline`(undo/redo), `Register`(한 칸짜리 레지스터; 블록 클립보드와 kill-ring이 같은 역할을 수행)
-  - *Context* ([Contexts/](packages/application/JournalApplication/Contexts)): `Curation`(아웃라인 편집), `Composition`(한 줄 텍스트 편집), `Inquiry`(백링크·검색·아젠다 조회)
+  - *Role* ([Roles/](packages/application/JournalApplication/Roles)): `Outliner`(커서가 있는 아웃라인), `Timeline`(undo/redo), `Register`(한 칸짜리 레지스터; 블록 클립보드와 kill-ring이 같은 역할을 수행), `Archive`(페이지 보관소; `Library`가 수행), `Trail`(지나온 페이지; `List PageId`가 수행)
+  - *Context* ([Contexts/](packages/application/JournalApplication/Contexts)): `Curation`(아웃라인 편집), `Composition`(한 줄 텍스트 편집), `Inquiry`(백링크·검색·아젠다 조회), `Navigation`(페이지 사이 이동; 결과는 `Arrival` ADT), `Publication`(무엇을 파일에 써야 하는지). 컨텍스트는 세션·키맵·상태 머신 없이 단독으로 테스트합니다
 - **함수형 코어, 명령형 셸**: 그래프는 시작할 때 모두 읽어 `Library`에 담으므로 페이지 이동·검색·백링크는 순수 함수입니다. 파일 쓰기는 전이 함수가 세션의 `outbox`에 `Effect.write`를 넣어 **요청**하고, `Program.loop`가 포트로 수행한 뒤 결과를 `Event.written`으로 되돌려 줍니다. 그래서 저장·종료 흐름까지 IO 없이 테스트합니다.
 - **ADT 상태 머신 + 순수 전이 함수** ([Machine/](packages/application/JournalApplication/Machine), [Transitions/](packages/application/JournalApplication/Transitions))
 
   ```lean
   inductive AppState | running (session : Session) | closing (session : Session) | halted
   inductive Dialogue | helix (mode : HelixMode) | emacs (mode : EmacsMode)
-  inductive PromptPurpose | block (origin : Board) (fresh : Bool) | command
+  inductive EmacsMode | list (pending : EmacsPrefix)
+                      | minibuffer (prompt : Prompt) (pending : MinibufferPrefix) | help
+  inductive PromptPurpose | block (origin : Board) (edit : BlockEdit) | command
+  inductive BlockEdit | fresh | existing
   inductive Event | key (key : Key) | resized (viewport : Viewport) | inputClosed
                   | written (id : PageId) (page : Page) (error : Option String)
                   | scanned (files : List (String × String))
   inductive Effect | write (id : PageId) (page : Page) | rescan
+  inductive Notice | ready | report (report : Report) | opened (page : PageId)
+                   | saveFailed (page : PageId) (error : String) | unsaved (count : Nat) | …
 
   def step : AppState → Event → AppState
 
@@ -253,6 +258,10 @@ LeanJournal/                      워크스페이스 루트 = 컴포지션 루�
 
   def KeyDecoder.step : State → Input → State × Option Signal
   ```
+
+  전이 함수는 유스케이스별 모듈로 나뉩니다: `Editing`(블록 제자리 편집), `Navigation`(이동), `Lookup`(조회·링크 따라가기), `Saving`(저장·종료·다시 읽기)이 서로 독립이고, `Commands`가 파싱된 커맨드와 공통 키를 이들에 연결하며, `Helix`/`Emacs`는 키맵 상태별 전이 함수만 가집니다.
+
+  전이 함수는 사용자에게 알릴 내용을 문자열이 아니라 `Notice` 값으로 세션에 남깁니다([Machine/Notice.lean](packages/application/JournalApplication/Machine/Notice.lean)). 어떤 글로, 어느 키맵의 키 이름으로 보여 줄지는 표현 계층의 `Wording.notice : Keymap → Notice → String`이 정하므로, 애플리케이션 계층에는 상태줄 문구가 없습니다. 결과 목록도 같습니다. `Inquiry`는 목록의 종류를 `Listing`(`backlinks target | search query | agenda | pages | …`)으로, 각 줄을 `HitLabel`(`page | block head | task plan overdue head | entry dirty | link name`)로 돌려주고, 제목과 줄의 글은 `Wording.listing` / `Wording.hit`이 만듭니다. `Report`는 대상 블록의 헤딩 글을 적힌 그대로 싣고, 줄이거나 빈 블록을 "(empty block)"로 바꾸는 일은 `Wording.blockLabel` / `Wording.refText`가 합니다.
 
   `:wq`는 플래그가 아니라 `closing` 상태입니다. 남은 쓰기가 모두 성공하면 `halted`로, 하나라도 실패하면 `running`으로 돌아가고, 그동안의 키 입력은 무시합니다. 키 디코더는 `ESC [ 1 ; 3 A` 같은 여러 바이트짜리 키를 상태로 기억하므로, 셸(`Terminal.readSignal`)은 바이트를 하나씩 읽어 `step`에 넘기기만 합니다.
 

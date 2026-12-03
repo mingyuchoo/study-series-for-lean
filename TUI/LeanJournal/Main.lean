@@ -38,7 +38,10 @@ def main (args : List String) : IO UInt32 := do
       return 0
     let root := Cli.graphRoot opts (← readEnvironment)
     let label ← graphLabel root
-    let ports := Terminal.ports View.frame root
+    let ports : Ports IO :=
+      { console := Terminal.console View.frame
+        oracle := Host.oracle
+        vault := Storage.vault root }
     if opts.snapshot then
       printSnapshot ports opts.keymap label
       return 0

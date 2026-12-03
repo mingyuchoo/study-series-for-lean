@@ -9,10 +9,10 @@ variable {m : Type → Type} [Monad m]
 /-- Carry out one effect requested by the pure machine and report its outcome as an event. -/
 def perform (ports : Ports m) : Effect → m Event
   | .write id page => do
-    let error ← ports.writeFile id.path (Org.render page)
+    let error ← ports.vault.writeFile id.path (Org.render page)
     return .written id page error
   | .rescan => do
-    return .scanned (← ports.readGraph)
+    return .scanned (← ports.vault.readGraph)
 
 /-- The imperative shell: perform pending effects, read a signal, run the pure `step`,
 present the result. Re-renders only when the state changed. All effects go through `ports`. -/
@@ -25,30 +25,30 @@ partial def loop (ports : Ports m) (state : AppState) (needsRender : Bool := tru
     loop ports (step rest (← perform ports effect)) true
   | some session, none =>
     if needsRender then
-      ports.present session
-    match ← ports.nextSignal with
+      ports.console.present session
+    match ← ports.console.nextSignal with
     | .key key =>
       advance (.key key)
     | .closed =>
       advance .inputClosed
     | .resized =>
-      let viewport ← ports.viewport
-      ports.clear
+      let viewport ← ports.console.viewport
+      ports.console.clear
       advance (.resized viewport)
     | .idle =>
-      let viewport ← ports.viewport
+      let viewport ← ports.console.viewport
       if viewport != session.viewport then
-        ports.clear
+        ports.console.clear
         advance (.resized viewport)
       else
         loop ports state false
 
 /-- The session the application starts with: today's journal of the graph on disk. -/
 def start (ports : Ports m) (keymap : Keymap := .helix) (graph : String := "") : m Session := do
-  let viewport ← ports.viewport
-  let today ← ports.today
-  let files ← ports.readGraph
-  let seed ← ports.entropy
+  let viewport ← ports.console.viewport
+  let today ← ports.oracle.today
+  let files ← ports.vault.readGraph
+  let seed ← ports.oracle.entropy
   return { Session.initial viewport keymap today files graph with seed := seed }
 
 /-- Load the graph and run a session until it halts. -/

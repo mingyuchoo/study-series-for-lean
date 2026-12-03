@@ -1,11 +1,8 @@
-import JournalApplication.Transitions.Actions
+import JournalApplication.Transitions.Commands
 
 /-! Pure transition functions of the Helix keymap: one function per `HelixMode` state. -/
 
 namespace JournalApplication.Helix
-
-private def newBlockHint : String :=
-  "New block — Enter: save and continue, Esc: done"
 
 /-- `g` was pressed: waiting for the goto target. -/
 private def onGoto (s : Session) : Key → AppState
@@ -16,8 +13,8 @@ private def onGoto (s : Session) : Key → AppState
   | .char 'd' => s.follow
   | .char 'r' => s.showBacklinks
   | .char 'R' => s.showBlockRefs
-  | .esc | .ctrl 'c' => s.say "Goto cancelled"
-  | _ => s.say "Unknown goto target"
+  | .esc | .ctrl 'c' => s.say (.helixCancelled .goto)
+  | _ => s.say (.helixUnbound .goto)
 
 /-- `Space` was pressed: waiting for the leader command. -/
 private def onSpace (s : Session) : Key → AppState
@@ -31,10 +28,10 @@ private def onSpace (s : Session) : Key → AppState
   | .char 's' => s.openCommand "schedule "
   | .char 'd' => s.openCommand "deadline "
   | .char 'k' => s.switchKeymap s.keymap.toggle
-  | .char '?' | .char 'h' => s.openHelp "Showing keybinding help"
+  | .char '?' | .char 'h' => s.openHelp
   | .char 'q' => s.requestQuit
-  | .esc | .ctrl 'c' => s.say "Space mode cancelled"
-  | _ => s.say "Unknown Space command"
+  | .esc | .ctrl 'c' => s.say (.helixCancelled .space)
+  | _ => s.say (.helixUnbound .space)
 
 /-- Normal mode with no leader key pending. -/
 private def onNormal (s : Session) : Key → AppState
@@ -46,16 +43,12 @@ private def onNormal (s : Session) : Key → AppState
   | .ctrl 'b' => s.move false s.pageStep
   | .home => s.selectFirst
   | .endKey => s.selectLast
-  | .char 'g' =>
-    (s.enter (.helix (.normal .goto))).say
-      "g-  [g:first  e:last  t:today  p:page  d:follow  r:backlinks  R:block refs  Esc:cancel]"
-  | .char ' ' =>
-    (s.enter (.helix (.normal .space))).say
-      "SPC-  [w:save W:all f:search b:backlinks a:agenda p:pages j:feed s:sched d:deadline k:keymap q:quit]"
+  | .char 'g' => (s.enter (.helix (.normal .goto))).say (.helixPending .goto)
+  | .char ' ' => (s.enter (.helix (.normal .space))).say (.helixPending .space)
   | .enter => s.follow
   | .char 'x' | .char 't' => s.curate Curation.cycle
-  | .char 'o' => s.startInsert true newBlockHint
-  | .char 'O' => s.startInsert false newBlockHint
+  | .char 'o' => s.startInsert true .newBlock
+  | .char 'O' => s.startInsert false .newBlock
   | .char 'a' => s.startEdit true
   | .char 'i' => s.startEdit false
   | .char 'c' => s.startEdit true true
@@ -77,15 +70,15 @@ private def onNormal (s : Session) : Key → AppState
   | .char ']' => s.journalStep true
   | .ctrl 'o' => s.goBack
   | .char ':' => s.openCommand
-  | .char '?' => s.openHelp "Showing Helix keybinding reference"
-  | .esc => s.say "Normal mode"
+  | .char '?' => s.openHelp
+  | .esc => s.say .normalMode
   | .ctrl 'c' => s.requestQuit
   | _ => s
 
 /-- Insert mode (editing a block in place) and command mode (`:`). -/
 private def onPrompt (s : Session) (prompt : Prompt) : Key → AppState
-  | .esc => s.leavePrompt prompt "Returned to Normal mode"
-  | .ctrl 'c' => s.cancelPrompt prompt "Cancelled"
+  | .esc => s.leavePrompt prompt .normalMode
+  | .ctrl 'c' => s.cancelPrompt prompt .cancelled
   | .ctrl 'h' => s.compose prompt (·.edit LineBuffer.deleteBackward)
   | .ctrl 'r' => s.compose prompt (·.yank (Session.inputLimit prompt))
   | key => s.promptCommon prompt key

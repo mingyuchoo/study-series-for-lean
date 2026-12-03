@@ -1,6 +1,10 @@
+import JournalApplication.Ports
+
 /-! Effectful access to the graph directory (Logseq layout: `journals/` and `pages/`). -/
 
 namespace JournalInfrastructure.Storage
+
+open JournalApplication
 
 /-- Every readable `.org` file under `journals/` and `pages/`, as
 `(graph-relative path, text)`. Missing directories simply contribute nothing. -/
@@ -33,5 +37,10 @@ def writeFile (root : System.FilePath) (relative : String) (text : String) : IO 
     return none
   catch error =>
     return some (toString error)
+
+/-- The `Vault` port on the graph directory `root`. -/
+def vault (root : System.FilePath) : Vault IO where
+  readGraph := readGraph root
+  writeFile := writeFile root
 
 end JournalInfrastructure.Storage

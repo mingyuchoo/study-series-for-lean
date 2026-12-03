@@ -1,6 +1,7 @@
-import JournalApplication
+import JournalApplication.Machine.Session
 import JournalPresentation.Frame
 import JournalPresentation.Layout
+import JournalPresentation.Wording
 
 /-! The view: a pure function from application state to a `Frame`. -/
 
@@ -36,8 +37,8 @@ private def modeBadge (s : Session) : String :=
   | _, .helix (.prompt { purpose := .command, .. }) => "CMD (:)"
   | _, .helix (.prompt { purpose := .block _ _, .. }) => "INS"
   | _, .emacs (.minibuffer { purpose := .command, .. } _) => "M-x"
-  | _, .emacs (.minibuffer { purpose := .block _ _, .. } true) => "EDIT (ESC-)"
-  | _, .emacs (.minibuffer { purpose := .block _ _, .. } false) => "EDIT"
+  | _, .emacs (.minibuffer { purpose := .block _ _, .. } .esc) => "EDIT (ESC-)"
+  | _, .emacs (.minibuffer { purpose := .block _ _, .. } .idle) => "EDIT"
   | _, .helix (.normal .goto) => "GOTO (g-)"
   | _, .helix (.normal .space) => "SPACE"
   | _, .emacs (.list .ctrlX) => "C-x-"
@@ -265,7 +266,7 @@ private def outlineRows (s : Session) (innerWidth slots : Nat) : Array Row :=
     let page := s.board.page
     let editing := s.dialogue.prompt?.filter Prompt.isInline
     let library := s.sync.library
-    let resolve : Resolver := library.refText?
+    let resolve : Resolver := fun id => (library.refText? id).map Wording.refText
     let mut rows : Array Row := #[]
     let mut focusStart := 0
     let mut focusEnd := 0
@@ -292,7 +293,7 @@ private def feedRows (s : Session) (date : Date) (innerWidth slots : Nat) : Arra
   Id.run do
     let editing := s.dialogue.prompt?.filter Prompt.isInline
     let library := s.sync.library
-    let resolve : Resolver := library.refText?
+    let resolve : Resolver := fun id => (library.refText? id).map Wording.refText
     let mut rows : Array Row := #[]
     let mut focusStart := 0
     let mut focusEnd := 0
@@ -325,10 +326,12 @@ private def feedRows (s : Session) (date : Date) (innerWidth slots : Nat) : Arra
 
 private def resultRows (results : Results) (slots : Nat) : Array Row :=
   let header : Row :=
-    ([{ text := s!"  {results.title} ({results.hits.size})", style := editStyle }], {})
+    ([{ text := s!"  {Wording.listing results.listing} ({results.hits.size})",
+        style := editStyle }],
+      {})
   let hits : Array Row :=
     results.hits.mapIdx fun idx hit =>
-      let row : Row := ([{ text := "  " ++ sanitize hit.text }], {})
+      let row : Row := ([{ text := "  " ++ sanitize (Wording.hit hit) }], {})
       if idx == results.selected then highlight row else row
   window (#[header] ++ hits) (results.selected + 1) (results.selected + 2) slots
 
@@ -408,7 +411,10 @@ def lines (s : Session) : Array Line :=
       out := out.push (commandLine s prompt innerWidth)
     -- Status line, help bar, bottom border
     out := out.push (separator innerWidth)
-    out := out.push (boxRow innerWidth s!" Status: {sanitize s.status}" { fg := some .green })
+    out :=
+      out.push
+        (boxRow innerWidth s!" Status: {sanitize (Wording.notice s.keymap s.notice)}"
+          { fg := some .green })
     out := out.push (boxRow innerWidth (helpBarFor s) mutedStyle)
     out := out.push [border ("└" ++ repeatStr "─" innerWidth ++ "┘")]
     if out.size > rows then

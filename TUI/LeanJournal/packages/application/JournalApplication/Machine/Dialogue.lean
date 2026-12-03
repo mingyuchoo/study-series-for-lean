@@ -4,11 +4,18 @@ import JournalApplication.Machine.Keymap
 
 namespace JournalApplication
 
+/-- Where the block under edit came from. -/
+inductive BlockEdit where
+  /-- The block was created for this edit; left blank, it is thrown away again. -/
+  | fresh
+  /-- The block was already on the page. -/
+  | existing
+  deriving Repr, BEq, DecidableEq
+
 /-- What the text being typed is for. A block is edited in place: `origin` is the board
-as it was before the edit began (restored on cancel, checkpointed on save) and `fresh`
-tells whether the block was created for this edit. -/
+as it was before the edit began (restored on cancel, checkpointed on save). -/
 inductive PromptPurpose where
-  | block (origin : Board) (fresh : Bool)
+  | block (origin : Board) (edit : BlockEdit)
   | command
   deriving Repr, BEq, DecidableEq
 
@@ -46,10 +53,17 @@ inductive EmacsPrefix where
   | esc
   deriving Repr, BEq, DecidableEq
 
-/-- States of the Emacs keymap. `metaArmed` means `ESC` was pressed inside the minibuffer. -/
+/-- Prefix key awaiting its next key inside the Emacs minibuffer. Only `ESC` (Meta) is a
+prefix there, so `C-x` or `C-c` pending over a draft cannot be constructed. -/
+inductive MinibufferPrefix where
+  | idle
+  | esc
+  deriving Repr, BEq, DecidableEq
+
+/-- States of the Emacs keymap. -/
 inductive EmacsMode where
   | list (pending : EmacsPrefix)
-  | minibuffer (prompt : Prompt) (metaArmed : Bool)
+  | minibuffer (prompt : Prompt) (pending : MinibufferPrefix)
   | help
   deriving Repr, BEq, DecidableEq
 
@@ -76,7 +90,7 @@ def browsing : Keymap → Dialogue
 def prompting (keymap : Keymap) (prompt : Prompt) : Dialogue :=
   match keymap with
   | .helix => .helix (.prompt prompt)
-  | .emacs => .emacs (.minibuffer prompt false)
+  | .emacs => .emacs (.minibuffer prompt .idle)
 
 /-- A keymap's help overlay state. -/
 def helping : Keymap → Dialogue
@@ -100,7 +114,7 @@ def isBrowsing : Dialogue → Bool
 def isChordPending : Dialogue → Bool
   | .helix (.normal .idle) | .emacs (.list .idle) => false
   | .helix (.normal _) | .emacs (.list _) => true
-  | .emacs (.minibuffer _ armed) => armed
+  | .emacs (.minibuffer _ .esc) => true
   | _ => false
 
 /-- Move to the other keymap: help stays open, anything else returns to browsing. -/

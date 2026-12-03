@@ -16,9 +16,8 @@ inductive Signal where
   | closed
   deriving Repr, BEq, DecidableEq
 
-/-- Ports: every effect the application needs from the outside world, abstracted over
-the monad `m`. Infrastructure supplies an `IO` implementation; tests can supply a pure one. -/
-structure Ports (m : Type → Type) where
+/-- Port to the user's console: where input comes from and sessions are shown. -/
+structure Console (m : Type → Type) where
   /-- Wait briefly for the next input signal. -/
   nextSignal : m Signal
   /-- Current terminal size. -/
@@ -27,13 +26,27 @@ structure Ports (m : Type → Type) where
   present : Session → m Unit
   /-- Blank the display (before redrawing at a new size). -/
   clear : m Unit
+
+/-- Port to the facts a pure function cannot compute: the date and randomness. -/
+structure Oracle (m : Type → Type) where
   /-- Today's date in the local time zone. -/
   today : m Date
   /-- Random bits (128 of them) to derive new block ids from. -/
   entropy : m Nat
+
+/-- Port to where the graph is kept, in terms of graph-relative paths and file text. -/
+structure Vault (m : Type → Type) where
   /-- Every `.org` file of the graph as `(graph-relative path, text)`. -/
   readGraph : m (List (String × String))
   /-- Write `text` to a graph-relative path; returns an error message on failure. -/
   writeFile : String → String → m (Option String)
+
+/-- Ports: every effect the application needs from the outside world, abstracted over
+the monad `m` and grouped by the device behind it, so that each adapter implements only
+the port it serves. Infrastructure supplies `IO` implementations; tests supply pure ones. -/
+structure Ports (m : Type → Type) where
+  console : Console m
+  oracle : Oracle m
+  vault : Vault m
 
 end JournalApplication

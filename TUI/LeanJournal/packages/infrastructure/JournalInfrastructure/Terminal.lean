@@ -1,9 +1,7 @@
 import JournalApplication.Ports
-import JournalInfrastructure.Host
-import JournalInfrastructure.Storage
 import JournalInfrastructure.Tty
 
-/-! Terminal adapter: the `IO` implementation of the application's `Ports`. -/
+/-! Terminal adapter: the `IO` implementation of the application's `Console` port. -/
 
 namespace JournalInfrastructure.Terminal
 
@@ -30,17 +28,12 @@ def readSignal : IO Signal := do
   | signal =>
     return signal
 
-/-- Wire the application's ports to the real terminal. `view` is the presenter that turns
-a session into a frame; this adapter only encodes and writes it. `root` is the graph
-directory. -/
-def ports (view : Session → Frame) (root : System.FilePath) : Ports IO where
+/-- The `Console` port on the real terminal. `view` is the presenter that turns a session
+into a frame; this adapter only encodes and writes it. -/
+def console (view : Session → Frame) : Console IO where
   nextSignal := readSignal
   viewport := Tty.getViewport
   present session := Tty.writeFlush (Ansi.interactive (view session))
   clear := Tty.writeFlush Ansi.clearScreen
-  today := Host.today
-  entropy := Host.entropy
-  readGraph := Storage.readGraph root
-  writeFile := Storage.writeFile root
 
 end JournalInfrastructure.Terminal

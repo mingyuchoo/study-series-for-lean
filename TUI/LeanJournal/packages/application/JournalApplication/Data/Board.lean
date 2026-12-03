@@ -23,12 +23,6 @@ theorem clampIndex_lt {idx size : Nat} (h : 0 < size) : clampIndex idx size < si
   simp only [hne, Bool.false_eq_true, ↓reduceIte]
   omega
 
-/-- A short name for a block, for status messages. -/
-def blockLabel (block : Block) : String :=
-  let text := block.headText
-  if text.isEmpty then "(empty block)"
-  else if text.length ≤ 40 then text else String.ofList (text.toList.take 39) ++ "…"
-
 namespace Board
 
 /-- Invariant: the selection cursor always names a block (or is `0` on an empty page). -/

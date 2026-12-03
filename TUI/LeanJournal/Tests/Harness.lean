@@ -1,4 +1,5 @@
 import JournalApplication
+import JournalPresentation
 
 /-! Shared assertions and helpers for driving the pure state machine in tests. -/
 
@@ -105,10 +106,11 @@ def writes (state : AppState) : List String :=
     | .write id _ => some id.path
     | .rescan => none
 
-/-- Texts of the result list on screen (empty when the outline is shown). -/
+/-- Lines of the result list on screen, as worded by the presentation layer (empty when the
+outline is shown). -/
 def hitTexts (state : AppState) : List String :=
   match (sess state).lens with
-  | .results list => list.hits.toList.map (·.text)
+  | .results list => list.hits.toList.map JournalPresentation.Wording.hit
   | .outline => []
 
 def keymapLabel (state : AppState) : String :=

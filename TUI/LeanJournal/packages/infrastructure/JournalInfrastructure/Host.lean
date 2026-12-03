@@ -1,10 +1,10 @@
-import JournalDomain
+import JournalApplication.Ports
 
 /-! Effectful access to the host system: the local clock and the random source. -/
 
 namespace JournalInfrastructure.Host
 
-open JournalDomain
+open JournalApplication JournalDomain
 
 /-- Returns today's local date packed as `(year << 16) | (month << 8) | day`. -/
 @[extern "lean_clock_local_date"]
@@ -22,5 +22,10 @@ def entropy : IO Nat := do
     return bytes.foldl (fun acc byte => acc * 256 + byte.toNat) 0
   catch _ =>
     IO.monoNanosNow
+
+/-- The `Oracle` port on the host system. -/
+def oracle : Oracle IO where
+  today := today
+  entropy := entropy
 
 end JournalInfrastructure.Host

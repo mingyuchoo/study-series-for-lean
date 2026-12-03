@@ -186,7 +186,10 @@ private def savingSuite : List (IO Bool) :=
       [journalText.replace "TODO buy" "DOING buy"],
     assertTrue "a successful write makes the page clean" !(isDirty saved),
     assertTrue "a failed write keeps the page dirty" (isDirty failed),
-    assertTrue "a failed write is reported" ((sess failed).status.startsWith "Save failed"),
+    assertTrue "a failed write is reported"
+      (match (sess failed).notice with
+      | .saveFailed _ _ => true
+      | _ => false),
     assertEq ":w on a clean page writes nothing" (writes (cmd hx0 "w")) [],
     assertTrue "C-c quits a clean session" (press hx0 [.ctrl 'c']).isHalted,
     assertTrue "C-c refuses to lose changes" !(press edited [.ctrl 'c']).isHalted,
@@ -201,7 +204,7 @@ private def savingSuite : List (IO Bool) :=
     assertEq "keys are ignored while closing" (press closing [.char 'x', .char 'j']) closing,
     assertTrue "a failed write calls the quit off"
       (match closingFailed with
-      | .running session => session.status.startsWith "Save failed"
+      | .running { notice := .saveFailed _ _, .. } => true
       | _ => false),
     assertTrue "the input ending while closing still halts" (step closing .inputClosed).isHalted,
     assertTrue "Space+q quits a clean session" (press hx0 [.char ' ', .char 'q']).isHalted,
@@ -291,8 +294,7 @@ private def blockRefSuite : List (IO Bool) :=
   [assertEq "Enter follows a ((block ref)) to its page" (pageTitle followed) "Ideas",
     assertEq "following a block ref selects the block" (selected followed) 1,
     assertEq "C-o returns from a followed block ref" (pageTitle wentBack) "Dec 3rd, 2026",
-    assertEq "a reference to a missing block is reported" (sess lost).status
-      "The referenced block is not in the graph",
+    assertEq "a reference to a missing block is reported" (sess lost).notice .refMissing,
     assertEq "a missing block does not leave the page" (pageTitle lost) "Dec 3rd, 2026",
     assertEq "gR lists the blocks referring to the selected block" (hitTexts references)
       [s!"Dec 3rd, 2026 › see (({targetId})) today"],
@@ -398,6 +400,42 @@ private def machineSuite : List (IO Bool) :=
     assertEq "LineBuffer insertText respects the limit"
       ((LineBuffer.ofString "abcd").insertText "xyz" 5).toString "abcdx"]
 
+/-- The contexts on their own, with no session, keymap or state machine around them. -/
+private def contextSuite : List (IO Bool) :=
+  let library := Library.ofFiles sampleFiles
+  let groceries := PageId.ofTitle "Groceries"
+  let atJournal : PageNavigation := { archive := library, trail := [], here := .journal today }
+  let (visited, opened) := Navigation.visit groceries true atJournal
+  let (unseen, created) := Navigation.visit (PageId.ofTitle "Nowhere") false atJournal
+  let (same, stayed) := Navigation.visit (.journal today) true atJournal
+  let returned := Navigation.back visited
+  let edited := library.setPage groceries {}
+  let publication : GraphPublication := { archive := edited }
+  let saved := publication.acknowledge groceries {}
+  [assertEq "Navigation.visit moves to the page" visited.here groceries,
+    assertEq "Navigation.visit remembers the page left" visited.trail [.journal today],
+    assertEq "Navigation.visit reports an existing page as opened" opened
+      (.opened (library.get groceries)),
+    assertEq "Navigation.visit reports a missing page as created" created
+      (.created { id := PageId.ofTitle "Nowhere" }),
+    assertEq "Navigation.visit without remember leaves the trail alone" unseen.trail [],
+    assertEq "Navigation.visit to the page shown stays" (same.trail, stayed)
+      ([], .stayed (library.get (.journal today))),
+    assertEq "Navigation.back returns along the trail"
+      (returned.map fun (after, _) => (after.here, after.trail)) (some (.journal today, [])),
+    assertTrue "Navigation.back refuses on an empty trail" (Navigation.back atJournal).isNone,
+    assertTrue "Publication has no draft for a clean page"
+      (Publication.draft? groceries ({ archive := library } : GraphPublication)).isNone,
+    assertEq "Publication drafts are the changed pages" (publication.drafts.map (·.id))
+      #[groceries],
+    assertEq "Publication.draft? is the changed page" ((publication.draft? groceries).map (·.id))
+      (some groceries),
+    assertTrue "Publication.acknowledge settles the page" saved.drafts.isEmpty,
+    assertEq "Inquiry.neighbourDay? finds the older and the newer day"
+      (Inquiry.neighbourDay? [today, today.prev.prev] today.prev true,
+        Inquiry.neighbourDay? [today, today.prev.prev] today.prev false)
+      (some today.prev.prev, some today)]
+
 /-- State of a scripted, effect-free stand-in for the terminal and the file system. -/
 private structure Script where
   signals : List Signal
@@ -408,22 +446,24 @@ private structure Script where
 
 /-- `Ports` implemented in the `StateM` monad: no IO involved. -/
 private def scriptedPorts (viewport : Viewport) : Ports (StateM Script) where
-  nextSignal :=
-    modifyGet fun script =>
-      match script.signals with
-      | [] => (.closed, script)
-      | signal :: rest => (signal, { script with signals := rest })
-  viewport := pure viewport
-  present session :=
-    modify fun script =>
-      { script with
-        presented := script.presented + 1, last := some session }
-  clear := modify fun script => { script with cleared := script.cleared + 1 }
-  today := pure today
-  entropy := pure 7
-  readGraph := pure sampleFiles
-  writeFile path text :=
-    modifyGet fun script => (none, { script with written := script.written ++ [(path, text)] })
+  console :=
+    { nextSignal :=
+        modifyGet fun script =>
+          match script.signals with
+          | [] => (.closed, script)
+          | signal :: rest => (signal, { script with signals := rest })
+      viewport := pure viewport
+      present := fun session =>
+        modify fun script =>
+          { script with
+            presented := script.presented + 1, last := some session }
+      clear := modify fun script => { script with cleared := script.cleared + 1 } }
+  oracle := { today := pure today, entropy := pure 7 }
+  vault :=
+    { readGraph := pure sampleFiles
+      writeFile := fun path text =>
+        modifyGet fun script =>
+          (none, { script with written := script.written ++ [(path, text)] }) }
 
 private def runScript (signals : List Signal) : Script :=
   ((Program.run (scriptedPorts { rows := 24, cols := 80 }) .helix).run { signals := signals }).2
@@ -451,6 +491,7 @@ private def programSuite : List (IO Bool) :=
 def suite : List (IO Bool) :=
   outlineSuite ++ graphSuite ++ savingSuite ++ emacsSuite ++ blockRefSuite ++ feedSuite ++
     machineSuite ++
+    contextSuite ++
     programSuite
 
 end Tests.ApplicationSpec

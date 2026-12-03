@@ -6,22 +6,23 @@ namespace JournalApplication
 
 open JournalDomain
 
-/-- What a curation interaction did (or why it did nothing). -/
+/-- What a curation interaction did (or why it did nothing). `head` is the heading text of
+the block concerned, as written; shortening it for display is left to the presentation. -/
 inductive Report where
-  | marked (label : String) (marker : Option Marker)
-  | deleted (label : String) (count : Nat) (yanked : Bool)
-  | yanked (label : String) (count : Nat)
+  | marked (head : String) (marker : Option Marker)
+  | deleted (head : String) (count : Nat) (yanked : Bool)
+  | yanked (head : String) (count : Nat)
   | pasted (count : Nat)
-  | movedUp (label : String)
-  | movedDown (label : String)
-  | indented (label : String)
-  | outdented (label : String)
-  | folded (label : String)
-  | unfolded (label : String)
+  | movedUp (head : String)
+  | movedDown (head : String)
+  | indented (head : String)
+  | outdented (head : String)
+  | folded (head : String)
+  | unfolded (head : String)
   | planned (kind : Planning) (date : Option Date)
-  | identified (label : String)
-  | added (label : String)
-  | updated (label : String)
+  | identified (head : String)
+  | added (head : String)
+  | updated (head : String)
   | undone
   | redone
   | nothingSelected
@@ -34,37 +35,6 @@ inductive Report where
   | nothingToUndo
   | nothingToRedo
   deriving Repr, BEq, DecidableEq
-
-/-- Human-readable status line for a report. -/
-def Report.describe : Report → String
-  | .marked label (some marker) => s!"{marker.label}: {label}"
-  | .marked label none => s!"Cleared keyword: {label}"
-  | .deleted label count true => s!"Deleted {count} block(s) (yanked): {label}"
-  | .deleted label count false => s!"Deleted {count} block(s): {label}"
-  | .yanked label count => s!"Yanked {count} block(s): {label}"
-  | .pasted count => s!"Pasted {count} block(s)"
-  | .movedUp label => s!"Moved up: {label}"
-  | .movedDown label => s!"Moved down: {label}"
-  | .indented label => s!"Indented: {label}"
-  | .outdented label => s!"Outdented: {label}"
-  | .folded label => s!"Folded: {label}"
-  | .unfolded label => s!"Unfolded: {label}"
-  | .planned kind (some date) => s!"{kind.keyword}: {date.stamp}"
-  | .planned kind none => s!"Removed {kind.keyword}"
-  | .identified label => s!"Assigned an id: {label}"
-  | .added label => s!"Added: {label}"
-  | .updated label => s!"Updated: {label}"
-  | .undone => "Undone"
-  | .redone => "Redone"
-  | .nothingSelected => "No block selected"
-  | .registerEmpty => "Yank register is empty"
-  | .alreadyAtTop => "No sibling above"
-  | .alreadyAtBottom => "No sibling below"
-  | .cannotIndent => "Cannot indent: no previous sibling"
-  | .cannotOutdent => "Cannot outdent: already at top level"
-  | .nothingToFold => "Nothing to fold: block has no children"
-  | .nothingToUndo => "Nothing to undo"
-  | .nothingToRedo => "Nothing to redo"
 
 /-- Context "curate the outline": binds three objects to the roles they play while the
 user edits blocks. The context knows nothing about keys, modes, files or rendering. -/
@@ -88,13 +58,13 @@ private def commit (c : Curation ω τ ρ) (changed : ω) : Curation ω τ ρ :=
   { c with
     outline := changed, timeline := Timeline.checkpoint c.outline c.timeline }
 
-private def focusLabel (c : Curation ω τ ρ) : String :=
-  ((Outliner.focused? c.outline).map blockLabel).getD ""
+private def focusHead (c : Curation ω τ ρ) : String :=
+  ((Outliner.focused? c.outline).map Block.headText).getD ""
 
 /-- Advance the workflow keyword of the focused block. -/
 def cycle (c : Curation ω τ ρ) : Curation ω τ ρ × Report :=
   match Outliner.amend Block.cycleMarker c.outline with
-  | some (block, changed) => (c.commit changed, .marked (blockLabel block) block.marker)
+  | some (block, changed) => (c.commit changed, .marked (block.headText) block.marker)
   | none => (c, .nothingSelected)
 
 /-- Delete the focused subtree; with `keep` it is also stored in the register. -/
@@ -103,13 +73,13 @@ def delete (keep : Bool) (c : Curation ω τ ρ) : Curation ω τ ρ × Report :
   | some (blocks, changed) =>
     let next := c.commit changed
     ({ next with register := if keep then Register.store blocks c.register else c.register },
-      .deleted c.focusLabel blocks.size keep)
+      .deleted c.focusHead blocks.size keep)
   | none => (c, .nothingSelected)
 
 def yank (c : Curation ω τ ρ) : Curation ω τ ρ × Report :=
   match Outliner.copyFocused c.outline with
   | some blocks =>
-    ({ c with register := Register.store blocks c.register }, .yanked c.focusLabel blocks.size)
+    ({ c with register := Register.store blocks c.register }, .yanked c.focusHead blocks.size)
   | none => (c, .nothingSelected)
 
 /-- Insert the registered subtree after (or before) the focused one. -/
@@ -121,13 +91,13 @@ def paste (after : Bool) (c : Curation ω τ ρ) : Curation ω τ ρ × Report :
 /-- Add a new block with the given heading text after the focused subtree. -/
 def append (text : String) (c : Curation ω τ ρ) : Curation ω τ ρ × Report :=
   let block := ({} : Block).withHead text
-  (c.commit (Outliner.insertNear true #[block] c.outline), .added (blockLabel block))
+  (c.commit (Outliner.insertNear true #[block] c.outline), .added (block.headText))
 
 /-- Shared shape of the structural moves: apply it, or report why it is impossible. -/
 private def reshapeWith (move : ω → Option ω) (done : String → Report) (refused : Report)
     (c : Curation ω τ ρ) : Curation ω τ ρ × Report :=
   match move c.outline with
-  | some changed => (c.commit changed, done c.focusLabel)
+  | some changed => (c.commit changed, done c.focusHead)
   | none => (c, if (Outliner.focused? c.outline).isSome then refused else .nothingSelected)
 
 def moveUp (c : Curation ω τ ρ) : Curation ω τ ρ × Report :=
@@ -145,7 +115,7 @@ def outdent (c : Curation ω τ ρ) : Curation ω τ ρ × Report :=
 def fold (c : Curation ω τ ρ) : Curation ω τ ρ × Report :=
   match Outliner.foldFocused c.outline with
   | some (isFolded, changed) =>
-    (c.commit changed, if isFolded then .folded c.focusLabel else .unfolded c.focusLabel)
+    (c.commit changed, if isFolded then .folded c.focusHead else .unfolded c.focusHead)
   | none => (c, if (Outliner.focused? c.outline).isSome then .nothingToFold else .nothingSelected)
 
 /-- Set or remove the focused block's `SCHEDULED:` / `DEADLINE:` timestamp. -/
@@ -157,7 +127,7 @@ def plan (kind : Planning) (date : Option Date) (c : Curation ω τ ρ) : Curati
 /-- Give the focused block the `:id:` property `id`, so that it can be referred to. -/
 def identify (id : String) (c : Curation ω τ ρ) : Curation ω τ ρ × Report :=
   match Outliner.amend (·.withId id) c.outline with
-  | some (block, changed) => (c.commit changed, .identified (blockLabel block))
+  | some (block, changed) => (c.commit changed, .identified (block.headText))
   | none => (c, .nothingSelected)
 
 /-- Finish an in-place edit: `changed` becomes the outline and `origin`, the outline as

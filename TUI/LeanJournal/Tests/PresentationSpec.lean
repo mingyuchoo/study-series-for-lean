@@ -1,4 +1,3 @@
-import JournalPresentation
 import Tests.Harness
 
 /-! Presentation layer: layout helpers and the pure `Session → Frame` view. -/
@@ -151,6 +150,23 @@ def suite : List (IO Bool) :=
     assertTrue "view keeps its width with markup" (allLinesHaveWidth linesMarkup 60),
     assertTrue "editing shows the raw markup"
       (showsText linesMarkupEdit "[#A] *bold* and ~code~ [[Page][label]] :home:"),
+    assertEq "wording names the keys of the keymap in use"
+      (Wording.notice .helix (.refCopied "x"), Wording.notice .emacs (.refCopied "x"))
+      ("Copied ((x)) — C-r pastes it while editing a block",
+        "Copied ((x)) — C-y pastes it while editing a block"),
+    assertEq "wording spells out a curation report"
+      (Wording.notice .helix (.report (.deleted "milk" 2 true)))
+      "Deleted 2 block(s) (yanked): milk",
+    assertEq "wording shortens a long heading and names an empty one"
+      (Wording.report (.added (String.ofList (List.replicate 50 'x'))), Wording.report (.added ""))
+      ("Added: " ++ String.ofList (List.replicate 39 'x') ++ "…", "Added: (empty block)"),
+    assertEq "wording of a failed save names the file"
+      (Wording.notice .helix (.saveFailed (.journal today) "disk full"))
+      "Save failed (journals/2026_12_03.org): disk full",
+    assertTrue "view shows the session's notice on the status line"
+      (showsText lines80x24 "Status: Journal 2026-12-03 Thu — o: new block" &&
+        showsText (linesOf (press hx0 [.char 'x'])) "Status: DOING: DOING buy milk [[Groceries]]" &&
+        showsText (linesOf (press em0 [.ctrl 'x'])) "Status: C-x-  [C-s:save"),
     assertTrue "view hints at how to start an empty page"
       (showsText (linesOf (start .helix |> fun s => press s [.char ']'])) "Empty page")]
 

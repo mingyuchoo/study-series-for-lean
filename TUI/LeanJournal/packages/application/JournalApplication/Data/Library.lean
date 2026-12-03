@@ -68,11 +68,9 @@ def findBlock? (l : Library) (id : String) : Option (Document × Nat × Block) :
   l.docs.findSome? fun doc =>
     (doc.page.findId? id).bind fun idx => (doc.page.get? idx).map fun block => (doc, idx, block)
 
-/-- What a reference to the block `id` is shown as: the block's heading without markup. -/
+/-- The text a reference to the block `id` stands for: the block's heading without markup. -/
 def refText? (l : Library) (id : String) : Option String :=
-  (l.findBlock? id).map fun (_, _, block) =>
-    let text := Markup.plain block.headText
-    if (Text.trim text).isEmpty then "(empty block)" else text
+  (l.findBlock? id).map fun (_, _, block) => Markup.plain block.headText
 
 def dirtyDocs (l : Library) : Array Document :=
   l.docs.filter (·.dirty)

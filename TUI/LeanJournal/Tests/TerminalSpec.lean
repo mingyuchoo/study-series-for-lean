@@ -1,4 +1,3 @@
-import JournalPresentation
 import JournalTerminal
 import Tests.Harness
 
