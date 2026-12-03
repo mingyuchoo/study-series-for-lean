@@ -88,6 +88,14 @@ def suite : List (IO Bool) :=
     assertEq "decode UTF-8 four-byte sequence" (decodeUtf8 [0xF0, 0x9F, 0x98, 0x80]) (some '😀'),
     assertEq "decode UTF-8 rejects a truncated sequence" (decodeUtf8 [0xED, 0x95]) none,
     assertEq "decode UTF-8 rejects a bad continuation byte" (decodeUtf8 [0xC3, 0x41]) none,
+    assertEq "decode UTF-8 rejects overlong 3-byte sequences (NUL/LF/ESC)"
+      ([decodeUtf8 [0xE0, 0x80, 0x80], decodeUtf8 [0xE0, 0x80, 0x8A], decodeUtf8 [0xE0, 0x80, 0x9B],
+        decodeUtf8 [0xE0, 0x80, 0xAF]])
+      [none, none, none, none],
+    assertEq "decode UTF-8 rejects overlong 4-byte sequences"
+      ([decodeUtf8 [0xF0, 0x80, 0x80, 0x80], decodeUtf8 [0xF0, 0x80, 0x80, 0x8A]]) [none, none],
+    assertEq "C1 control UTF-8 does not become a printable key" (decodeBytes [0xC2, 0x9B])
+      (.key .unknown),
     assertEq "utf8Length of a Hangul lead byte" (utf8Length 0xED) 3,
     assertEq "Ansi leaves unstyled text untouched" (Ansi.encodeSpan { text := "hi" }) "hi",
     assertEq "Ansi wraps styled text in SGR codes" (Ansi.encodeSpan styled)
@@ -96,10 +104,17 @@ def suite : List (IO Bool) :=
       (Ansi.encodeSpan { text := "a\x1b]0;title\x07b\x1b[2Jc" }) "a ]0;title b [2Jc",
     assertEq "Ansi strips C1 controls (the one-character CSI) and DEL"
       (Ansi.encodeSpan { text := s!"a{Char.ofNat 0x9B}2J{Char.ofNat 0x7F}b" }) "a 2J b",
-    assertEq "Ansi keeps text that merely shares a UTF-8 lead byte with C1" (Ansi.encodeSpan { text := "· é ¿" })
-      "· é ¿",
-    assertEq "a control character stays one cell wide when replaced"
-      (displayWidth (sanitize "a\x1b\tb")) (displayWidth "a\x1b\tb"),
+    assertEq "Ansi strips Unicode BiDi overrides and line separators"
+      (Ansi.encodeSpan
+        {
+          text :=
+            s!"a{Char.ofNat 0x202E}b{Char.ofNat 0x2066}c{Char.ofNat 0x061C}d{Char.ofNat 0x2028}e" })
+      "a b c d e",
+    assertEq "Ansi keeps text that merely shares a UTF-8 lead byte with C1 or BiDi"
+      (Ansi.encodeSpan { text := "· é ¿ … — •" }) "· é ¿ … — •",
+    assertEq "a control or BiDi character stays one cell wide when replaced"
+      (displayWidth (sanitize s!"a\x1b\t{Char.ofNat 0x202E}b"))
+      (displayWidth s!"a\x1b\t{Char.ofNat 0x202E}b"),
     assertEq "Ansi encoding preserves the visible text"
       ((stripAnsi snapshot).splitOn "\n" |>.map String.length) (List.replicate 24 80),
     assertEq "Ansi encodes italic, underline and strike-through"

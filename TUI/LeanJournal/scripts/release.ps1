@@ -71,14 +71,17 @@ function Install-Elan {
     if (-not (Test-Command elan)) {
         if (-not (Test-Path (Join-Path $elanBin 'elan.exe'))) {
             Write-Host 'Installing elan (Lean toolchain manager)...'
-            $installer = Join-Path ([System.IO.Path]::GetTempPath()) 'elan-init.ps1'
-            Invoke-WebRequest -Uri 'https://elan.lean-lang.org/elan-init.ps1' -OutFile $installer
+            $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("leanjournal-elan-" + [System.IO.Path]::GetRandomFileName())
+            New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
+            $installer = Join-Path $tempDir 'elan-init.ps1'
             try {
+                [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+                Invoke-WebRequest -Uri 'https://elan.lean-lang.org/elan-init.ps1' -OutFile $installer
                 & $installer -NoPrompt 1 -DefaultToolchain none
                 if ($LASTEXITCODE -ne 0) { throw "elan installation failed with exit code $LASTEXITCODE." }
             }
             finally {
-                Remove-Item $installer -ErrorAction SilentlyContinue
+                Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue
             }
         }
         $env:PATH = "$elanBin;$env:PATH"
@@ -249,9 +252,12 @@ begin
   if CurUninstallStep <> usPostUninstall then exit;
   if not RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', Paths) then exit;
   Dir := ExpandConstant('{app}\bin');
-  Index := Pos(';' + Lowercase(Dir), Lowercase(Paths));
+  Index := Pos(';' + Lowercase(Dir) + ';', ';' + Lowercase(Paths) + ';');
   if Index = 0 then exit;
-  Delete(Paths, Index, Length(Dir) + 1);
+  if Index = 1 then
+    Delete(Paths, 1, Length(Dir) + 1)
+  else
+    Delete(Paths, Index - 1, Length(Dir) + 1);
   RegWriteExpandStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', Paths);
 end;
 "@

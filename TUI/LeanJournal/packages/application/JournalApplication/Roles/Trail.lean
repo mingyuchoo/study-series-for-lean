@@ -11,8 +11,12 @@ class Trail (τ : Type) where
   /-- The page left most recently, and the trail before it. -/
   pop : τ → Option (PageId × τ)
 
+/-- Maximum number of visited pages retained in the navigation trail. -/
+def trailCapacity : Nat :=
+  200
+
 instance : Trail (List PageId) where
-  push id trail := id :: trail
+  push id trail := (id :: trail).take trailCapacity
   pop
     | [] => none
     | id :: rest => some (id, rest)

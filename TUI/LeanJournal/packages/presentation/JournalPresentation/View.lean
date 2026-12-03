@@ -359,7 +359,7 @@ private def highlight (row : Row) : Row :=
 its visible body lines. -/
 private def blockRows (resolve : Resolver) (page : Page) (idx : Nat) (block : Block)
     (selected : Bool) (editing : Option Prompt) (innerWidth : Nat) : List Row :=
-  let indent := repeatStr "  " (block.level - 1)
+  let indent := repeatStr "  " (min (block.level - 1) (innerWidth / 2))
   let tint := levelColor block.level
   let bullet :=
     if page.hasChildren idx && block.collapsed then "▸ " else levelBullet block.level ++ " "
@@ -506,8 +506,8 @@ private def feedRows (s : Session) (date : Date) (innerWidth slots : Nat) : Arra
           if selected then
             focusStart := rows.size
           for row in
-              blockRows resolve page idx block selected (if onBoard then editing else none)
-                innerWidth do
+            blockRows resolve page idx block selected (if onBoard then editing else none)
+              innerWidth do
             rows := rows.push row
           if selected then
             focusEnd := rows.size
@@ -587,8 +587,7 @@ private def calendarRows (s : Session) : Array (List Span) :=
         match library.find? (.journal day) with
         | some doc =>
           if doc.dirty then { fg := some .yellow, bold := true }
-          else if doc.isPresent then { fg := some .brightWhite, bold := true }
-          else mutedStyle
+          else if doc.isPresent then { fg := some .brightWhite, bold := true } else mutedStyle
         | none => mutedStyle
       { text := if day.day < 10 then s!" {day.day}" else toString day.day
         style :=

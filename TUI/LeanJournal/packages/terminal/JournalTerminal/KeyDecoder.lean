@@ -106,7 +106,8 @@ def utf8Length (lead : UInt8) : Nat :=
     if n >= 0xC2 && n <= 0xDF then 2
     else if n >= 0xE0 && n <= 0xEF then 3 else if n >= 0xF0 && n <= 0xF4 then 4 else 0
 
-/-- Decode one complete UTF-8 sequence (as typed for Hangul and other non-ASCII text). -/
+/-- Decode one complete UTF-8 sequence (as typed for Hangul and other non-ASCII text).
+Rejects truncated, malformed, surrogate, out-of-range, and overlong sequences (RFC 3629). -/
 def decodeUtf8 (bytes : List UInt8) : Option Char :=
   let continuation (b : UInt8) : Bool := b.toNat >= 0x80 && b.toNat <= 0xBF
   match bytes with
@@ -117,7 +118,13 @@ def decodeUtf8 (bytes : List UInt8) : Option Char :=
       let leadBits :=
         lead.toNat % (if rest.length == 1 then 0x20 else if rest.length == 2 then 0x10 else 0x08)
       let code := rest.foldl (fun acc b => acc * 64 + b.toNat % 64) leadBits
-      if Nat.isValidChar code then some (Char.ofNat code) else none
+      let minCode := if rest.length == 1 then 0x80 else if rest.length == 2 then 0x800 else 0x10000
+      if code >= minCode && Nat.isValidChar code then some (Char.ofNat code) else none
+
+/-- Whether a decoded character is a control code (C0, DEL, or C1) that must never enter
+text input as a printable character. -/
+private def isControlChar (c : Char) : Bool :=
+  c.val < 32 || (127 ≤ c.val && c.val < 160)
 
 /-- Whether `b` terminates a CSI sequence. -/
 def isCsiFinal (b : UInt8) : Bool :=
@@ -156,7 +163,12 @@ def step : State → Input → State × Option Signal
   | .utf8 _ _, .timeout => emit .unknown
   | .utf8 seq missing, .byte b =>
     let read := seq ++ [b]
-    if missing ≤ 1 then emit (((decodeUtf8 read).map Key.char).getD .unknown)
+    if missing ≤ 1 then
+      let key :=
+        match decodeUtf8 read with
+        | some c => if isControlChar c then .unknown else .char c
+        | none => .unknown
+      emit key
     else (.utf8 read (missing - 1), none)
 
 /-- A timeout always ends the key in progress, so the shell never waits on a half-read

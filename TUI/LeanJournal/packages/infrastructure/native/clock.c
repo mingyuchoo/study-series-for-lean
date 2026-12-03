@@ -6,8 +6,10 @@
 LEAN_EXPORT lean_obj_res lean_clock_local_date(void) {
   time_t now = time(NULL);
   struct tm local = {0};
-  /* On failure `local` would be left unset: fall back to the epoch, never to stack garbage. */
-  if (now == (time_t)-1 || localtime_r(&now, &local) == NULL) {
+  /* On failure or pre-epoch negative year, fall back to the epoch, never to stack garbage or wraparound. */
+  if (now == (time_t)-1 || localtime_r(&now, &local) == NULL ||
+      local.tm_year < -1900 || local.tm_mon < 0 || local.tm_mon > 11 ||
+      local.tm_mday < 1 || local.tm_mday > 31) {
     local.tm_year = 70;
     local.tm_mon = 0;
     local.tm_mday = 1;

@@ -21,6 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 DIST_DIR="${PROJECT_ROOT}/dist"
 WORK_DIR="${DIST_DIR}/.work"
+trap 'rm -rf "${WORK_DIR}"' EXIT
 
 SKIP_DEPS=0
 for arg in "$@"; do
@@ -87,7 +88,15 @@ install_lean_toolchain() {
   export PATH="${HOME}/.elan/bin:${PATH}"
   if ! have elan; then
     echo "Installing elan (Lean toolchain manager)..."
-    curl --proto '=https' --tlsv1.2 -sSfL https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
+    local tmp_init
+    tmp_init="$(mktemp)"
+    chmod 0700 "${tmp_init}"
+    if ! curl --proto '=https' --tlsv1.2 -sSfL -o "${tmp_init}" https://elan.lean-lang.org/elan-init.sh; then
+      rm -f "${tmp_init}"
+      die "failed to download elan-init.sh."
+    fi
+    sh "${tmp_init}" -y --default-toolchain none
+    rm -f "${tmp_init}"
   fi
   # Running any toolchain binary inside the project makes elan install the
   # version pinned in lean-toolchain.
@@ -191,6 +200,9 @@ EOF
 
 build_rpm() {
   local top="${WORK_DIR}/rpmbuild" root="${WORK_DIR}/rpmroot"
+  case "${root}" in
+    *[\"\'\`\$\;\&\|\(\)\<\>\n\r]*) die "unsafe characters in staging path '${root}'." ;;
+  esac
   stage_root "${root}" "/usr"
   mkdir -p "${top}/SPECS"
   cat > "${top}/SPECS/${APP_NAME}.spec" <<EOF
@@ -211,7 +223,7 @@ Org-mode journal and page files, with Helix and Emacs keymaps.
 
 %install
 mkdir -p %{buildroot}
-cp -a ${root}/. %{buildroot}/
+cp -a "${root}/." %{buildroot}/
 
 %files
 /usr/bin/${APP_NAME}

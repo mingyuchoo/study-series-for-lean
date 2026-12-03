@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <lean/lean.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -8,11 +9,22 @@
 #include <unistd.h>
 
 static struct termios g_orig_termios;
+static struct sigaction g_orig_sigwinch;
+static struct sigaction g_orig_sigterm;
+static struct sigaction g_orig_sighup;
 static int g_raw_enabled = 0;
+static int g_signals_installed = 0;
 static int g_atexit_registered = 0;
 static volatile sig_atomic_t g_resized = 0;
+static volatile sig_atomic_t g_terminated = 0;
 
 static void restore_terminal_atexit(void) {
+  if (g_signals_installed) {
+    sigaction(SIGWINCH, &g_orig_sigwinch, NULL);
+    sigaction(SIGTERM, &g_orig_sigterm, NULL);
+    sigaction(SIGHUP, &g_orig_sighup, NULL);
+    g_signals_installed = 0;
+  }
   if (g_raw_enabled) {
     tcsetattr(STDIN_FILENO, TCSAFLUSH, &g_orig_termios);
     g_raw_enabled = 0;
@@ -22,6 +34,11 @@ static void restore_terminal_atexit(void) {
 static void handle_sigwinch(int sig) {
   (void)sig;
   g_resized = 1;
+}
+
+static void handle_terminate(int sig) {
+  (void)sig;
+  g_terminated = 1;
 }
 
 LEAN_EXPORT lean_obj_res lean_tty_is_tty(void) {
@@ -49,8 +66,8 @@ LEAN_EXPORT lean_obj_res lean_tty_enable_raw(void) {
   raw.c_oflag &= ~(unsigned long)(OPOST);
   raw.c_cflag |= (unsigned long)(CS8);
   raw.c_lflag &= ~(unsigned long)(ECHO | ICANON | IEXTEN | ISIG);
-  raw.c_cc[VMIN] = 0;
-  raw.c_cc[VTIME] = 1; /* 100 ms read timeout */
+  raw.c_cc[VMIN] = 1;
+  raw.c_cc[VTIME] = 0;
 
   if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) == -1) {
     return lean_io_result_mk_ok(lean_box_uint32(3));
@@ -60,10 +77,19 @@ LEAN_EXPORT lean_obj_res lean_tty_enable_raw(void) {
   sa.sa_handler = handle_sigwinch;
   sigemptyset(&sa.sa_mask);
   sa.sa_flags = 0;
-  sigaction(SIGWINCH, &sa, NULL);
+  sigaction(SIGWINCH, &sa, &g_orig_sigwinch);
 
+  struct sigaction term_sa = {0};
+  term_sa.sa_handler = handle_terminate;
+  sigemptyset(&term_sa.sa_mask);
+  term_sa.sa_flags = 0;
+  sigaction(SIGTERM, &term_sa, &g_orig_sigterm);
+  sigaction(SIGHUP, &term_sa, &g_orig_sighup);
+
+  g_signals_installed = 1;
   g_raw_enabled = 1;
   g_resized = 0;
+  g_terminated = 0;
   return lean_io_result_mk_ok(lean_box_uint32(0));
 }
 
@@ -102,16 +128,42 @@ LEAN_EXPORT lean_obj_res lean_tty_poll_resized(void) {
 /* Returns:
  *   0..255 : byte read
  *   256    : timeout / interrupted (no byte available)
- *   257    : unrecoverable read error
+ *   257    : EOF, hangup, termination signal, or unrecoverable read error
  */
 LEAN_EXPORT lean_obj_res lean_tty_read_byte(void) {
-  unsigned char ch = 0;
-  ssize_t n = read(STDIN_FILENO, &ch, 1);
-  if (n == 1) {
-    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)ch));
+  if (g_terminated) {
+    return lean_io_result_mk_ok(lean_box_uint32(257));
   }
-  if (n == 0 || errno == EINTR || errno == EAGAIN) {
+  struct pollfd pfd;
+  pfd.fd = STDIN_FILENO;
+  pfd.events = POLLIN;
+  pfd.revents = 0;
+  int ready = poll(&pfd, 1, 100);
+  if (ready == 0) {
     return lean_io_result_mk_ok(lean_box_uint32(256));
   }
-  return lean_io_result_mk_ok(lean_box_uint32(257));
+  if (ready < 0) {
+    if (errno == EINTR && !g_terminated) {
+      return lean_io_result_mk_ok(lean_box_uint32(256));
+    }
+    return lean_io_result_mk_ok(lean_box_uint32(257));
+  }
+  if (pfd.revents & POLLIN) {
+    unsigned char ch = 0;
+    ssize_t n = read(STDIN_FILENO, &ch, 1);
+    if (n == 1) {
+      return lean_io_result_mk_ok(lean_box_uint32((uint32_t)ch));
+    }
+    if (n == 0) {
+      return lean_io_result_mk_ok(lean_box_uint32(257));
+    }
+    if ((errno == EINTR || errno == EAGAIN) && !g_terminated) {
+      return lean_io_result_mk_ok(lean_box_uint32(256));
+    }
+    return lean_io_result_mk_ok(lean_box_uint32(257));
+  }
+  if (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) {
+    return lean_io_result_mk_ok(lean_box_uint32(257));
+  }
+  return lean_io_result_mk_ok(lean_box_uint32(256));
 }

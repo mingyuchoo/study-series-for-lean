@@ -29,7 +29,8 @@ private def targetOf (content : List Char) : String :=
 /-- Targets that point outside the graph rather than at a page. -/
 private def isExternal (target : String) : Bool :=
   Text.isInfix target "://" || target.startsWith "file:" || target.startsWith "id:" ||
-    target.startsWith "mailto:" || target.startsWith "attachment:"
+    target.startsWith "mailto:" ||
+    target.startsWith "attachment:"
 
 @[inline]
 def isTagChar (c : Char) : Bool :=
@@ -40,33 +41,37 @@ def isTagChar (c : Char) : Bool :=
 private def flush (pending : List Char) (out : Array Segment) : Array Segment :=
   if pending.isEmpty then out else out.push (.plain (String.ofList pending.reverse))
 
-private def scan (fuel : Nat) (chars : List Char) (boundary : Bool) (pending : List Char)
-    (out : Array Segment) : Array Segment :=
+private def scan (fuel : Nat) (chars : List Char) (boundary : Bool) (hasClose : Bool)
+    (pending : List Char) (out : Array Segment) : Array Segment :=
   match fuel, chars with
   | 0, _ | _, [] => flush pending out
   | fuel + 1, '[' :: '[' :: rest =>
-    match splitLink rest [] with
-    | some (content, after) =>
-      let target := Text.trim (targetOf content)
-      if target.isEmpty || isExternal target then scan fuel rest false ('[' :: '[' :: pending) out
-      else
-        scan fuel after false []
-          ((flush pending out).push
-            (.ref (String.ofList ('[' :: '[' :: content ++ [']', ']'])) target))
-    | none => scan fuel rest false ('[' :: '[' :: pending) out
+    if !hasClose then scan fuel rest false false ('[' :: '[' :: pending) out
+    else
+      match splitLink rest [] with
+      | some (content, after) =>
+        let target := Text.trim (targetOf content)
+        if target.isEmpty || isExternal target then
+          scan fuel rest false true ('[' :: '[' :: pending) out
+        else
+          scan fuel after false true []
+            ((flush pending out).push
+              (.ref (String.ofList ('[' :: '[' :: content ++ [']', ']'])) target))
+      | none => scan fuel rest false false ('[' :: '[' :: pending) out
   | fuel + 1, '#' :: rest =>
     let tag := rest.takeWhile isTagChar
     if boundary && !tag.isEmpty && tag.head? != some '+' then
-      scan fuel (rest.drop tag.length) false []
+      scan fuel (rest.drop tag.length) false hasClose []
         ((flush pending out).push (.ref (String.ofList ('#' :: tag)) (String.ofList tag)))
-    else scan fuel rest false ('#' :: pending) out
-  | fuel + 1, c :: rest => scan fuel rest (c.isWhitespace || c == '(') (c :: pending) out
+    else scan fuel rest false hasClose ('#' :: pending) out
+  | fuel + 1, c :: rest => scan fuel rest (c.isWhitespace || c == '(') hasClose (c :: pending) out
 
 /-- Break inline text into plain runs and page references. -/
 def segments (text : String) : List Segment :=
   if text.isEmpty then []
-  else if !Text.containsByte2 text 91 35 then [.plain text]
-  else (scan (text.length + 1) text.toList true [] #[]).toList
+  else
+    if !Text.containsByte2 text 91 35 then [.plain text]
+    else (scan (text.length + 1) text.toList true true [] #[]).toList
 
 /-- Names of the pages `text` refers to, without duplicates (ignoring case). -/
 def refs (text : String) : List String :=
@@ -90,24 +95,30 @@ def anyRef (text : String) (pred : String → Bool) : Bool :=
       let len := text.utf8ByteSize
       let mut i := 0
       let mut boundary := true
+      let mut hasClose := true
       while i < len do
         if h : i < len then
           let b := Text.byteAt text i h
           if b == 91 then -- '['
-            if hNext : i + 1 < len then
-              if Text.byteAt text (i + 1) hNext == 91 then
-                if let some closeIdx := Text.findSubByte text "]]" (i + 2) then
-                  let targetEnd :=
-                    match Text.findSubByte text "][" (i + 2) with
-                    | some sep => if sep < closeIdx then sep else closeIdx
-                    | none => closeIdx
-                  let target := (String.Pos.Raw.extract text ⟨i + 2⟩ ⟨targetEnd⟩).trimAscii.toString
-                  if !target.isEmpty && !isExternal target then
-                    if pred target then
-                      return true
-                    i := closeIdx + 2
-                    boundary := false
-                    continue
+            if hasClose then
+              if hNext : i + 1 < len then
+                if Text.byteAt text (i + 1) hNext == 91 then
+                  match Text.findSubByte text "]]" (i + 2) with
+                  | some closeIdx =>
+                    let targetEnd :=
+                      match Text.findSubByte text "][" (i + 2) with
+                      | some sep => if sep < closeIdx then sep else closeIdx
+                      | none => closeIdx
+                    let target :=
+                      (String.Pos.Raw.extract text ⟨i + 2⟩ ⟨targetEnd⟩).trimAscii.toString
+                    if !target.isEmpty && !isExternal target then
+                      if pred target then
+                        return true
+                      i := closeIdx + 2
+                      boundary := false
+                      continue
+                  | none =>
+                    hasClose := false
             boundary := false
             i := i + 1
           else if b == 35 && boundary then -- '#'
@@ -167,8 +178,10 @@ def blockRefs (text : String) : List String :=
               if Text.byteAt text (i + 1) h1 == 40 then
                 if h38 : i + 38 < len then
                   if h39 : i + 39 < len then
-                    if Text.byteAt text (i + 38) h38 == 41 && Text.byteAt text (i + 39) h39 == 41 &&
-                        Uuid.isUuidAt text (i + 2) then
+                    if
+                        Text.byteAt text (i + 38) h38 == 41 &&
+                          Text.byteAt text (i + 39) h39 == 41 &&
+                          Uuid.isUuidAt text (i + 2) then
                       let id := String.Pos.Raw.extract text ⟨i + 2⟩ ⟨i + 38⟩
                       let idSlice := id.toSlice
                       if !out.any fun existing => existing.toSlice.eqIgnoreAsciiCase idSlice then
@@ -195,14 +208,16 @@ def hasBlockRefLower (text lowerId : String) : Bool :=
                     if Text.asciiLowerByte (Text.byteAt text (i + 2) h2) == first then
                       if h38 : i + 38 < len then
                         if h39 : i + 39 < len then
-                          if Text.byteAt text (i + 38) h38 == 41 &&
-                              Text.byteAt text (i + 39) h39 == 41 then
+                          if
+                              Text.byteAt text (i + 38) h38 == 41 &&
+                                Text.byteAt text (i + 39) h39 == 41 then
                             let mut ok := true
                             for j in [1:36] do
                               if hj : i + 2 + j < len then
                                 if hlj : j < 36 then
-                                  if Text.asciiLowerByte (Text.byteAt text (i + 2 + j) hj) !=
-                                      Text.byteAt lowerId j (by omega) then
+                                  if
+                                      Text.asciiLowerByte (Text.byteAt text (i + 2 + j) hj) !=
+                                        Text.byteAt lowerId j (by omega) then
                                     ok := false
                                     break
                             if ok then

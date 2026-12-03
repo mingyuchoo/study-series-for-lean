@@ -121,8 +121,7 @@ private def outlineSuite : List (IO Bool) :=
 private def sameSamples : List PageId :=
   [.journal today, .journal today.next, .journal ⟨2026, 1, 3⟩, .journal ⟨2026, 13, 3⟩,
     .journal ⟨2026, 0, 3⟩, .journal ⟨2025, 12, 3⟩, .named "Dec 3rd, 2026", .named "jan 3rd, 2026",
-    .named "Lean", .named "LEAN", .named "Leam", .named "Le n is", .named "한글 페이지 이름",
-    .named ""]
+    .named "Lean", .named "LEAN", .named "Leam", .named "Le n is", .named "한글 페이지 이름", .named ""]
 
 private def pageIdSuite : List (IO Bool) :=
   [assertEq "journal path" (PageId.journal today).path "journals/2026_12_03.org",
@@ -195,7 +194,13 @@ private def markupSuite : List (IO Bool) :=
       ["- a", "  - b", "#+begin_src", "  x := 1", "", "#+end_src"],
     assertEq "displayBody keeps blank lines inside blocks"
       (({ body := ["", "#+BEGIN_SRC", "a", "", ":b:", "#+END_SRC", ""] } : Block).displayBody)
-      ["#+BEGIN_SRC", "a", "", ":b:", "#+END_SRC"]]
+      ["#+BEGIN_SRC", "a", "", ":b:", "#+END_SRC"],
+    assertEq "Markup handles repeated unmatched delimiters in linear time"
+      (let repeated := String.join (List.replicate 2000 " *a [[b")
+       Markup.inline repeated)
+      [{ text := String.join (List.replicate 2000 " *a [[b") }],
+    assertEq "Link.refs handles repeated unclosed brackets in linear time"
+      (Link.refs (String.join (List.replicate 2000 "[[unclosed "))) []]
 
 private def blockRefSuite : List (IO Bool) :=
   let (first, seed) := Uuid.generate 0

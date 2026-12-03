@@ -151,27 +151,77 @@ private def emphasis? (marker next : Char) (rest : List Char) (prev : Option Cha
         if marker == '~' then (.atom (String.ofList content) .code, after)
         else (.emph marker content, after)
 
-/-- The markup construct `chars` starts with, if any, and what follows it. -/
-private def lex? (chars : List Char) (prev : Option Char) : Option (Lexeme × List Char) :=
+/-- Bitmask bit for each delimiter whose closing token can fail to appear in the remainder
+of the line, preventing quadratic rescanning on unmatched delimiters. -/
+@[inline]
+private def deadBit (c : Char) : UInt16 :=
+  match c with
+  | '*' => 0x0008
+  | '/' => 0x0010
+  | '_' => 0x0020
+  | '+' => 0x0040
+  | '=' => 0x0080
+  | '~' => 0x0100
+  | _ => 0
+
+private def deadLinkBit : UInt16 :=
+  0x0001
+
+private def deadAngleBit : UInt16 :=
+  0x0002
+
+private def deadBracketBit : UInt16 :=
+  0x0004
+
+@[inline]
+private def isDead (dead bit : UInt16) : Bool :=
+  (dead &&& bit) != 0
+
+/-- The markup construct `chars` starts with, if any, what follows it, and the updated
+bitmask of delimiters known to have no closing token left in the input. -/
+private def lex? (chars : List Char) (prev : Option Char) (dead : UInt16) :
+    Option (Lexeme × List Char) × UInt16 :=
   match chars with
   | '[' :: '[' :: rest =>
-    (splitLink rest []).map fun (content, after) =>
-      let (shown, tone) := linkAtom content
-      (.atom shown tone, after)
+    if isDead dead deadLinkBit then (none, dead)
+    else
+      match splitLink rest [] with
+      | some (content, after) =>
+        let (shown, tone) := linkAtom content
+        (some (.atom shown tone, after), dead)
+      | none => (none, dead ||| deadLinkBit)
   | '[' :: '#' :: p :: ']' :: rest =>
-    if p.isUpper || p.isDigit then some (.atom (String.ofList ['[', '#', p, ']']) .priority, rest)
-    else none
-  | '(' :: '(' :: rest => (Link.blockRef? rest).map fun (id, after) => (.atom id .blockRef, after)
-  | '<' :: rest => timestamp? '<' '>' rest
-  | '[' :: rest => timestamp? '[' ']' rest
+    if p.isUpper || p.isDigit then
+      (some (.atom (String.ofList ['[', '#', p, ']']) .priority, rest), dead)
+    else (none, dead)
+  | '(' :: '(' :: rest =>
+    ((Link.blockRef? rest).map fun (id, after) => (.atom id .blockRef, after), dead)
+  | '<' :: rest =>
+    if isDead dead deadAngleBit || !isDateStart rest then (none, dead)
+    else
+      match timestamp? '<' '>' rest with
+      | some hit => (some hit, dead)
+      | none => (none, dead ||| deadAngleBit)
+  | '[' :: rest =>
+    if isDead dead deadBracketBit || !isDateStart rest then (none, dead)
+    else
+      match timestamp? '[' ']' rest with
+      | some hit => (some hit, dead)
+      | none => (none, dead ||| deadBracketBit)
   | '#' :: rest =>
     let tag := rest.takeWhile Link.isTagChar
     let boundary := prev.all fun c => c.isWhitespace || c == '('
     if boundary && !tag.isEmpty && tag.head? != some '+' then
-      some (.atom (String.ofList ('#' :: tag)) .pageRef, rest.drop tag.length)
-    else none
-  | marker :: next :: rest => emphasis? marker next rest prev
-  | _ => none
+      (some (.atom (String.ofList ('#' :: tag)) .pageRef, rest.drop tag.length), dead)
+    else (none, dead)
+  | marker :: next :: rest =>
+    let bit := deadBit marker
+    if bit == 0 || isDead dead bit || !preOk prev || next.isWhitespace then (none, dead)
+    else
+      match emphasis? marker next rest prev with
+      | some hit => (some hit, dead)
+      | none => (none, dead ||| bit)
+  | _ => (none, dead)
 
 private def emphasise (marker : Char) (face : Inline) : Inline :=
   match marker with
@@ -181,20 +231,21 @@ private def emphasise (marker : Char) (face : Inline) : Inline :=
   | _ => { face with strike := true }
 
 private def scan (fuel : Nat) (chars : List Char) (prev : Option Char) (face : Inline)
-    (pending : List Char) (out : Array Inline) : Array Inline :=
+    (dead : UInt16) (pending : List Char) (out : Array Inline) : Array Inline :=
   match fuel, chars with
   | 0, _ | _, [] => flush face pending out
   | fuel + 1, c :: rest =>
-    match lex? (c :: rest) prev with
-    | some (.atom text tone, after) =>
-      scan fuel after (some 'x') face []
+    match lex? (c :: rest) prev dead with
+    | (some (.atom text tone, after), nextDead) =>
+      scan fuel after (some 'x') face nextDead []
         ((flush face pending out).push
           { face with
             text, tone })
-    | some (.emph marker content, after) =>
-      let inner := scan fuel content none (emphasise marker face) [] (flush face pending out)
-      scan fuel after (some 'x') face [] inner
-    | none => scan fuel rest (some c) face (c :: pending) out
+    | (some (.emph marker content, after), nextDead) =>
+      let inner :=
+        scan fuel content none (emphasise marker face) nextDead [] (flush face pending out)
+      scan fuel after (some 'x') face nextDead [] inner
+    | (none, nextDead) => scan fuel rest (some c) face nextDead (c :: pending) out
 
 /-- Quick byte check: whether `text` contains any character that can start inline markup. -/
 private def hasInlineTrigger (text : String) : Bool :=
@@ -203,15 +254,18 @@ private def hasInlineTrigger (text : String) : Bool :=
     for i in [0:len] do
       if h : i < len then
         match Text.byteAt text i h with
-        | 91 | 40 | 60 | 35 | 42 | 47 | 95 | 43 | 61 | 126 => return true
-        | _ => pure ()
+        | 91 | 40 | 60 | 35 | 42 | 47 | 95 | 43 | 61 | 126 =>
+          return true
+        | _ =>
+          pure ()
     return false
 
 /-- Break inline text into runs, drawn on top of `face`. -/
 def inline (text : String) (face : Inline := { text := "" }) : List Inline :=
   if text.isEmpty then []
-  else if !hasInlineTrigger text then [{ face with text }]
-  else (scan (text.length + 1) text.toList none face [] #[]).toList
+  else
+    if !hasInlineTrigger text then [{ face with text }]
+    else (scan (text.length + 1) text.toList none face 0 [] #[]).toList
 
 @[inline]
 private def isTagWordChar (c : Char) : Bool :=
@@ -222,8 +276,7 @@ private def isTagWordChar (c : Char) : Bool :=
     | _ => c.isAlphanum
 
 private def isTagsWord (word : List Char) : Bool :=
-  word.length ≥ 3 && word.head? == some ':' && word.getLast? == some ':' &&
-    word.all isTagWordChar
+  word.length ≥ 3 && word.head? == some ':' && word.getLast? == some ':' && word.all isTagWordChar
 
 /-- Split trailing heading tags (`:work:home:`) off a title. The first part keeps the
 whitespace that separated them. -/
@@ -340,7 +393,10 @@ private def tableRow (text : String) : List Inline :=
         for run in inline cell do
           out := out.push run
         out := out.push bar
-      if out.isEmpty then return [] else return (out.pop).toList
+      if out.isEmpty then
+        return []
+      else
+        return (out.pop).toList
 
 private def keywordLine (text : String) : List Inline :=
   match Text.findSubByte text ":" with
@@ -369,11 +425,11 @@ private def plainLine (indent : Nat) (text : String) : BodyLine × Region :=
         if text == ":" || text.startsWith ": " then
           ({ role := .code, spans := lead ++ [{ text, tone := .code }] }, .none)
         else
-          if text.startsWith "|" then
-            ({ role := .table, spans := lead ++ tableRow text }, .none)
+          if text.startsWith "|" then ({ role := .table, spans := lead ++ tableRow text }, .none)
           else
-            if text.startsWith "SCHEDULED:" || text.startsWith "DEADLINE:" ||
-                text.startsWith "CLOSED:" then
+            if
+                text.startsWith "SCHEDULED:" || text.startsWith "DEADLINE:" ||
+                  text.startsWith "CLOSED:" then
               ({ role := .text, spans := lead ++ planning text }, .none)
             else
               let mayBeList :=
