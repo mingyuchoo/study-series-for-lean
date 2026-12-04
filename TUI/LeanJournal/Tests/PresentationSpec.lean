@@ -308,7 +308,137 @@ private def viewSuite : List (IO Bool) :=
     assertTrue "view hints at how to start an empty page"
       (showsText (linesOf (start .helix |> fun s => press s [.char ']'])) "Empty page")]
 
+private def layoutSuite : List (IO Bool) :=
+  let pad : Style := { bg := some .blue }
+  let wide : Line := [{ text := "한글abc" }, { text := "def" }]
+  [assertEq "repeatStr repeats a character" (repeatStr "─" 3) "───",
+    assertEq "repeatStr repeats a longer string" (repeatStr "ab" 2) "abab",
+    assertEq "repeatStr of nothing, or no times" (repeatStr "" 3, repeatStr "x" 0) ("", ""),
+    assertEq "charWidth: one cell for Latin text" ("aé~ ".toList.map charWidth) [1, 1, 1, 1],
+    assertEq "charWidth: two cells for wide characters" ("한漢Ａ😀".toList.map charWidth) [2, 2, 2, 2],
+    assertEq "charWidth: no cell for combining marks and joiners"
+      (['\u0301', '\u200B', '\u200D', '\uFE0F'].map charWidth) [0, 0, 0, 0],
+    assertEq "takeWidth stops before a character that does not fit" (takeWidth "한글ab".toList 3)
+      ['한'],
+    assertEq "takeWidth takes everything that fits" (takeWidth "ab".toList 5) ['a', 'b'],
+    assertEq "takeWidth of no room" (takeWidth "ab".toList 0) [],
+    assertEq "takeWidth keeps a combining mark with its letter" (takeWidth "e\u0301x".toList 1)
+      ['e', '\u0301'],
+    assertEq "takeWidthEnd takes from the end" (takeWidthEnd "abc".toList 2) ['b', 'c'],
+    assertEq "takeWidthEnd stops before a character that does not fit"
+      (takeWidthEnd "ab한글".toList 3) ['글'],
+    assertEq "isControl: what a terminal may act on"
+      (['\x1b', '\n', '\t', '\x7f', '\u009b', '\u061c', '\u200e', '\u2028', '\u202e', '\u2066'].map
+        isControl)
+      (List.replicate 10 true),
+    assertEq "isControl: what is simply drawn" ("a 한~\u00a0\u200d".toList.map isControl)
+      (List.replicate 6 false),
+    assertEq "fitSpans fills the remainder in the pad style" (fitSpans [{ text := "a" }] 3 pad)
+      [{ text := "a" }, { text := "  ", style := pad }],
+    assertEq "fitSpans of nothing is all padding" (fitSpans [] 3) [{ text := "   " }],
+    assertEq "fitSpans of nothing into no room" (fitSpans [] 0) [],
+    assertEq "fitSpans clips the span that does not fit and drops the rest" (fitSpans wide 6)
+      [{ text := "한글a…" }],
+    assertEq "fitSpans keeps the style of the span it clips"
+      (fitSpans [{ text := "abcdef", style := pad }] 3) [{ text := "ab…", style := pad }],
+    assertEq "fitSpans drops what follows an exact fit"
+      (fitSpans [{ text := "ab" }, { text := "cd" }] 2) [{ text := "ab" }],
+    assertTrue "fitSpans always fills the width exactly"
+      ((List.range 12).all fun width => Line.width (fitSpans wide width) == width),
+    assertEq "Wording.shorten leaves a short heading" (Wording.shorten "short") "short",
+    assertEq "Wording.shorten leaves forty characters" (Wording.shorten (repeatStr "a" 40))
+      (repeatStr "a" 40),
+    assertEq "Wording.shorten cuts a longer heading to forty" (Wording.shorten (repeatStr "a" 41))
+      (repeatStr "a" 39 ++ "…"),
+    assertEq "Wording.shorten counts characters, not bytes" (Wording.shorten (repeatStr "한" 40))
+      (repeatStr "한" 40)]
+
+private def themeSuite : List (IO Bool) :=
+  let themes : List Theme := [.system, .light, .dark]
+  let line : Line :=
+    [{ text := "a", style := { fg := some .yellow, bold := true } }, { text := "b" },
+      { text := "c", style := { fg := some .white, bg := some .blue } }]
+  [assertEq "Theming.canvas: the background of each theme" (themes.map Theming.canvas)
+      [none, some .brightWhite, some .black],
+    assertEq "Theming.ink: the text colour of each theme" (themes.map Theming.ink)
+      [none, some .black, some .white],
+    assertEq "Theming.recolour: the system theme gives up the whites"
+      ([Color.white, .brightWhite, .yellow, .cyan].map (Theming.recolour .system))
+      [none, none, some .yellow, some .cyan],
+    assertEq "Theming.recolour: the light theme darkens the pale colours"
+      ([Color.white, .brightWhite, .yellow, .cyan, .brightBlue, .green, .red].map
+        (Theming.recolour .light))
+      [none, none, some .red, some .blue, some .blue, some .green, some .red],
+    assertEq "Theming.recolour: the dark theme keeps every colour"
+      ([Color.white, .brightWhite, .yellow, .cyan].map (Theming.recolour .dark))
+      [some .white, some .brightWhite, some .yellow, some .cyan],
+    assertEq "Theming.paintLine recolours and fills in ink and canvas"
+      (Theming.paintLine .light line)
+      [{ text := "a", style := { fg := some .red, bg := some .brightWhite, bold := true } },
+        { text := "b", style := { fg := some .black, bg := some .brightWhite } },
+        { text := "c", style := { fg := some .black, bg := some .blue } }],
+    assertEq "Theming.paintLine: the system theme leaves unstyled text alone"
+      (Theming.paintLine .system [{ text := "b" }]) [{ text := "b" }],
+    assertEq "Theming.paintLine: the dark theme draws the view as laid out, on black"
+      (Theming.paintLine .dark [{ text := "c", style := { fg := some .cyan } }])
+      [{ text := "c", style := { fg := some .cyan, bg := some .black } }],
+    assertEq "Theming.paint paints every line" (Theming.paint .light #[line, []])
+      #[Theming.paintLine .light line, []],
+    assertEq "Theming.paint of an empty screen" (Theming.paint .dark #[]) #[]]
+
+private def wordingSuite : List (IO Bool) :=
+  let languages : List Language := [.english, .korean]
+  let each {α : Type} (f : Language → α) : List α := languages.map f
+  [assertEq "Wording.emptyBlock" (each Wording.emptyBlock) ["(empty block)", "(빈 블록)"],
+    assertEq "Wording.refText shows the text referred to" (each (Wording.refText · "milk"))
+      ["milk", "milk"],
+    assertEq "Wording.refText stands in for a blank block" (each (Wording.refText · "  "))
+      ["(empty block)", "(빈 블록)"],
+    assertEq "Wording.listing" (each (Wording.listing · (.search "x"))) ["Search: x", "검색: x"],
+    assertEq "Wording.helpSections has the same topics in each language"
+      (each fun language => (Wording.helpSections language .helix).map (·.title))
+      [["Move", "Write", "While editing", "Structure", "Cut, copy, undo", "Links",
+          "Pages and journal", "Search and tasks", "Files", "Help and settings"],
+        ["이동", "쓰기", "편집 중", "구조", "잘라내기, 복사, 실행 취소", "링크", "페이지와 저널", "검색과 할 일", "파일", "도움말과 설정"]],
+    assertTrue "Wording.helpSections has the same rows in each language, per keymap"
+      ([Keymap.helix, .emacs].all fun keymap =>
+        (Wording.helpSections .english keymap).map (·.bindings.length) ==
+          (Wording.helpSections .korean keymap).map (·.bindings.length)),
+    assertEq "Wording.helpTitle names the keymap and the other one"
+      (each (Wording.helpTitle · .emacs))
+      ["EMACS keymap (Tab: show the HELIX keymap)", "EMACS 키맵 (Tab: HELIX 키맵 보기)"],
+    assertEq "Wording.emptyHint names the keymap's own key"
+      (each fun language => [Wording.emptyHint language .helix, Wording.emptyHint language .emacs])
+      [["(Empty page — press 'o' to write the first block)",
+          "(Empty page — press 'C-o' to write the first block)"],
+        ["(빈 페이지 — 'o'를 눌러 첫 블록을 쓰세요)", "(빈 페이지 — 'C-o'를 눌러 첫 블록을 쓰세요)"]],
+    assertEq "Wording.noBlocks" (each Wording.noBlocks) ["(No blocks)", "(블록 없음)"],
+    assertEq "Wording.bar lists the keys of a result list" (each (Wording.bar · .results))
+      ["↑/↓ j/k C-n/C-p: Move   Enter: Open   q/Esc/C-g: Close",
+        "↑/↓ j/k C-n/C-p: 이동   Enter: 열기   q/Esc/C-g: 닫기"],
+    assertTrue "Wording.bar tells how far help is scrolled"
+      (languages.all fun language =>
+        (Wording.bar language (.help " (1-17/40)")).contains "(1-17/40)"),
+    assertEq "Wording.day" (each (Wording.day · today)) ["Dec 3rd, 2026 (Thu)", "2026년 12월 3일 (목)"],
+    assertEq "Wording.month" (each (Wording.month · today)) ["Dec 2026", "2026년 12월"],
+    assertEq "Wording.weekdays start on Sunday, three cells a day" (each Wording.weekdays)
+      [" Su Mo Tu We Th Fr Sa", " 일 월 화 수 목 금 토"],
+    assertEq "Wording.weekdays are as wide in each language"
+      (each fun language => displayWidth (Wording.weekdays language)) [21, 21],
+    assertEq "Wording.heading tells feed, single journal and page apart"
+      (each fun language =>
+        [Wording.heading language .feed (.journal today),
+          Wording.heading language .single (.journal today),
+          Wording.heading language .feed (.named "Lean")])
+      [["Journal feed: Dec 3rd, 2026 (Thu)", "Journal: Dec 3rd, 2026 (Thu)", "Page: Lean"],
+        ["저널 피드: 2026년 12월 3일 (목)", "저널: 2026년 12월 3일 (목)", "페이지: Lean"]],
+    assertEq "Wording.counts mentions unsaved pages" (each (Wording.counts · 5 2 1))
+      ["5 blocks, 2 open, 1 unsaved", "블록 5개, 열린 작업 2개, 미저장 1"],
+    assertEq "Wording.counts says nothing of unsaved pages when there are none"
+      (each (Wording.counts · 5 2 0)) ["5 blocks, 2 open", "블록 5개, 열린 작업 2개"],
+    assertEq "Wording.statusLabel" (each Wording.statusLabel) ["Status: ", "상태: "]]
+
 def suite : List (IO Bool) :=
-  viewSuite ++ localeSuite
+  viewSuite ++ localeSuite ++ layoutSuite ++ themeSuite ++ wordingSuite
 
 end Tests.PresentationSpec

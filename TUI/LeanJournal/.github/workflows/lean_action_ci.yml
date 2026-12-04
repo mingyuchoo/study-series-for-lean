@@ -19,3 +19,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+      # Every public pure function has a direct test or a theorem (see Coverage.lean).
+      - name: Coverage of the pure layers
+        run: lake exe coverage

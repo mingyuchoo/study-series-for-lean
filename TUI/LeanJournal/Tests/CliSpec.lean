@@ -17,7 +17,7 @@ private def rejected (args : List String) : Bool :=
   | .ok _ => false
   | .error _ => true
 
-def suite : List (IO Bool) :=
+private def mainSuite : List (IO Bool) :=
   let env : Cli.Environment := { graph := some "/env", home := some "/home/me" }
   let synced : Cli.Environment := { home := some "/home/me", oneDrive := some "/cloud" }
   let cloudGraph := (("/cloud" : System.FilePath)) / "Documents" / ".lean-journal"
@@ -142,5 +142,33 @@ def suite : List (IO Bool) :=
     assertEq "a whole backup is not mentioned" (Cli.backupReport homeGraph []) [],
     assertEq "an incomplete backup names what it lacks"
       ((Cli.backupReport homeGraph ["pages/A.org: denied"]).drop 1) ["  pages/A.org: denied"]]
+
+private def unitSuite : List (IO Bool) :=
+  let home : System.FilePath := "/home/me"
+  let profile : System.FilePath := "C:/Users/me"
+  let cloud : System.FilePath := "/cloud"
+  [assertEq "Mode.ask takes the mode asked for"
+      (Cli.Mode.run.ask .snapshot, Cli.Mode.snapshot.ask .run, Cli.Mode.run.ask .help)
+      (.snapshot, .run, .help),
+    assertEq "Mode.ask: a request for help stands"
+      (Cli.Mode.help.ask .run, Cli.Mode.help.ask .snapshot) (.help, .help),
+    assertEq "Cli.homeGraph is under $HOME" (Cli.homeGraph { home := some "/home/me" })
+      (some (home / ".lean-journal")),
+    assertEq "Cli.homeGraph falls back on %USERPROFILE%"
+      (Cli.homeGraph { home := some "", userProfile := some "C:/Users/me" })
+      (some (profile / ".lean-journal")),
+    assertEq "Cli.homeGraph prefers $HOME"
+      (Cli.homeGraph { home := some "/home/me", userProfile := some "C:/Users/me" })
+      (some (home / ".lean-journal")),
+    assertEq "Cli.homeGraph without a home directory"
+      (Cli.homeGraph {}, Cli.homeGraph { home := some "" }) (none, none),
+    assertEq "Cli.oneDriveGraph is under the OneDrive documents"
+      (Cli.oneDriveGraph { oneDrive := some "/cloud" })
+      (some (cloud / "Documents" / ".lean-journal")),
+    assertEq "Cli.oneDriveGraph without a OneDrive folder"
+      (Cli.oneDriveGraph {}, Cli.oneDriveGraph { oneDrive := some "" }) (none, none)]
+
+def suite : List (IO Bool) :=
+  mainSuite ++ unitSuite
 
 end Tests.CliSpec

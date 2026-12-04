@@ -69,6 +69,33 @@ def moveHome (b : LineBuffer) : LineBuffer :=
 def moveEnd (b : LineBuffer) : LineBuffer :=
   { beforeRev := b.after.reverseAux b.beforeRev, after := [] }
 
+/-- Moving the cursor never changes the text. -/
+theorem toString_moveLeft (b : LineBuffer) : b.moveLeft.toString = b.toString := by
+  cases b with
+  | mk beforeRev after => cases beforeRev <;> rfl
+
+theorem toString_moveRight (b : LineBuffer) : b.moveRight.toString = b.toString := by
+  cases b with
+  | mk beforeRev after => cases after <;> rfl
+
+theorem toString_moveHome (b : LineBuffer) : b.moveHome.toString = b.toString :=
+  rfl
+
+theorem toString_moveEnd (b : LineBuffer) : b.moveEnd.toString = b.toString := by
+  simp [moveEnd, toString, List.reverseAux_eq]
+
+/-- Typing a character makes the text exactly one character longer. -/
+theorem length_insertChar (b : LineBuffer) (c : Char) : (b.insertChar c).length = b.length + 1 := by
+  simp [insertChar, length]
+  omega
+
+/-- Deleting never makes the text longer. -/
+theorem length_deleteBackward_le (b : LineBuffer) : b.deleteBackward.length ≤ b.length := by
+  simp [deleteBackward, length]
+
+theorem length_deleteForward_le (b : LineBuffer) : b.deleteForward.length ≤ b.length := by
+  simp [deleteForward, length]
+
 private def isWordChar (c : Char) : Bool :=
   c.isAlphanum || c == '_'
 

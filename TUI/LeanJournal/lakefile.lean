@@ -31,3 +31,10 @@ lean_lib Tests where globs := #[.submodules `Tests]
 @[default_target] lean_exe leanjournal where root := `Main
 
 lean_exe tests where root := `Tests
+
+/-- Definition-level coverage check of the pure layers: `lake exe coverage`. It reads the
+compiled test and application modules, so they are built first. -/
+lean_exe coverage where
+  root := `Coverage
+  supportInterpreter := true
+  needs := #[`@/tests, `@/LeanJournal]

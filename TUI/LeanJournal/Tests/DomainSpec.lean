@@ -263,7 +263,245 @@ private def blockRefSuite : List (IO Bool) :=
     assertEq "Markup.plain keeps an unresolved reference" (Markup.plain s!"(({targetId}))")
       s!"(({targetId}))"]
 
+private def textSuite : List (IO Bool) :=
+  [assertEq "Text.asciiLowerByte folds A-Z only" ([64, 65, 90, 91, 97, 200].map Text.asciiLowerByte)
+      [64, 97, 122, 91, 97, 200],
+    assertEq "Text.findSubByte finds the first occurrence" (Text.findSubByte "abcabc" "bc")
+      (some 1),
+    assertEq "Text.findSubByte starts where it is told" (Text.findSubByte "abcabc" "bc" 2) (some 4),
+    assertEq "Text.findSubByte recovers from a partial match" (Text.findSubByte "aab" "ab")
+      (some 1),
+    assertEq "Text.findSubByte counts bytes, not characters" (Text.findSubByte "한글 a" "a") (some 7),
+    assertEq "Text.findSubByte misses" (Text.findSubByte "abc" "x") none,
+    assertEq "Text.findSubByte: a needle longer than the text" (Text.findSubByte "ab" "abc") none,
+    assertEq "Text.findSubByte: no room left after the start" (Text.findSubByte "abc" "bc" 2) none,
+    assertEq "Text.findSubByte: the empty needle is found at the start"
+      (Text.findSubByte "abc" "" 3, Text.findSubByte "abc" "" 4) (some 3, none),
+    assertEq "Text.findSubWith folds both sides"
+      (Text.findSubWith Text.asciiLowerByte Text.asciiLowerByte "Hello" "LL") (some 2),
+    assertEq "Text.findSubWith is exact with the identity" (Text.findSubWith id id "Hello" "LL")
+      none,
+    assertTrue "Text.containsFoldLower ignores the case of the text"
+      (Text.containsFoldLower "Hello World" "world"),
+    assertTrue "Text.containsFoldLower expects a lowercased needle"
+      !(Text.containsFoldLower "Hello World" "World"),
+    assertTrue "Text.containsFoldLower: the empty needle" (Text.containsFoldLower "" ""),
+    assertTrue "Text.hasPrefixFoldLower ignores the case of the text"
+      (Text.hasPrefixFoldLower "SCHEDULED: x" "scheduled:"),
+    assertTrue "Text.hasPrefixFoldLower: a different first byte"
+      !(Text.hasPrefixFoldLower "xbc" "abc"),
+    assertTrue "Text.hasPrefixFoldLower: text shorter than the prefix"
+      !(Text.hasPrefixFoldLower "ab" "abc"),
+    assertTrue "Text.hasPrefixFoldLower: the empty prefix" (Text.hasPrefixFoldLower "abc" ""),
+    assertEq "Text.containsByte2 finds either byte"
+      (["a[b", "a#b", "ab", ""].map (Text.containsByte2 · 91 35)) [true, true, false, false],
+    assertEq "Text.findSub finds the first occurrence" (Text.findSub "hello".toList "l".toList)
+      (some 2),
+    assertEq "Text.findSub misses" (Text.findSub "ab".toList "x".toList) none,
+    assertEq "Text.findSub: the empty needle"
+      (Text.findSub "ab".toList [], Text.findSub [] [], Text.findSub [] "x".toList)
+      (some 0, some 0, none),
+    assertEq "Text.zeroPad pads on the left" (Text.zeroPad 4 "12") "0012",
+    assertEq "Text.zeroPad never cuts" (Text.zeroPad 1 "123") "123",
+    assertEq "Text.padNat" (Text.padNat 2 3, Text.padNat 4 2026, Text.padNat 2 123)
+      ("03", "2026", "123"),
+    assertEq "Text.hex is lowercase and padded" (Text.hex 2 255, Text.hex 4 10, Text.hex 2 0)
+      ("ff", "000a", "00")]
+
+private def markers : List Marker :=
+  [.todo, .doing, .now, .later, .waiting, .done, .canceled]
+
+private def blockSuite : List (IO Bool) :=
+  let task : Block := { marker := some .todo, title := "a", body := ["b", "c"] }
+  [assertEq "Marker.label" (markers.map Marker.label)
+      ["TODO", "DOING", "NOW", "LATER", "WAITING", "DONE", "CANCELED"],
+    assertEq "Marker.parse? reads every label back" (markers.map fun m => Marker.parse? m.label)
+      (markers.map some),
+    assertEq "Marker.parse? accepts the British spelling" (Marker.parse? "CANCELLED")
+      (some .canceled),
+    assertEq "Marker.parse? is case-sensitive" (Marker.parse? "todo") none,
+    assertEq "Marker.isOpen: only finished work is closed" (markers.map Marker.isOpen)
+      [true, true, true, true, true, false, false],
+    assertEq "Planning.keyword" ([Planning.scheduled, .deadline].map Planning.keyword)
+      ["SCHEDULED", "DEADLINE"],
+    assertEq "Block.parseHead splits keyword and title" (Block.parseHead "TODO buy milk")
+      (some .todo, "buy milk"),
+    assertEq "Block.parseHead: a keyword alone" (Block.parseHead "DONE") (some .done, ""),
+    assertEq "Block.parseHead: the longest keyword" (Block.parseHead "CANCELLED x")
+      (some .canceled, "x"),
+    assertEq "Block.parseHead keeps further spaces in the title" (Block.parseHead "TODO  two")
+      (some .todo, " two"),
+    assertEq "Block.parseHead: an unknown capital word" (Block.parseHead "TODOLIST x")
+      (none, "TODOLIST x"),
+    assertEq "Block.parseHead: a lowercase keyword" (Block.parseHead "Todo x") (none, "Todo x"),
+    assertEq "Block.parseHead: a capital word too long for a keyword"
+      (Block.parseHead "ABCDEFGHIJK x") (none, "ABCDEFGHIJK x"),
+    assertEq "Block.parseHead of nothing" (Block.parseHead "") (none, ""),
+    assertEq "Block.cycleMarker steps the workflow, leaving the rest" task.cycleMarker
+      { task with marker := some .doing },
+    assertEq "Block.cycleMarker starts a plain block" (({} : Block).cycleMarker.marker)
+      (some .todo),
+    assertEq "Block.isOpen: open, finished and plain"
+      ([some Marker.todo, some .done, none].map fun marker => ({ marker } : Block).isOpen)
+      [true, false, false],
+    assertEq "Block.fullText joins heading and body" task.fullText "TODO a\nb\nc",
+    assertEq "Block.fullText of a bare heading" ({ title := "a" } : Block).fullText "a",
+    assertEq "Org.renderHeading writes stars, keyword and title"
+      (Org.renderHeading { level := 2, marker := some .todo, title := "x" }) "** TODO x",
+    assertEq "Org.renderHeading: an empty heading is only stars" (Org.renderHeading { level := 3 })
+      "***",
+    assertEq "Markup.splitTags splits trailing tags" (Markup.splitTags "title :work:home:")
+      ("title ", ":work:home:"),
+    assertEq "Markup.splitTags: no tags" (Markup.splitTags "title") ("title", ""),
+    assertEq "Markup.splitTags: tags need a title before them" (Markup.splitTags ":work:")
+      (":work:", ""),
+    assertEq "Markup.splitTags: a trailing colon is not a tag" (Markup.splitTags "note to self:")
+      ("note to self:", ""),
+    assertEq "Markup.splitTags: an empty tag word" (Markup.splitTags "a ::") ("a ::", ""),
+    assertEq "Markup.splitTags of nothing" (Markup.splitTags "") ("", "")]
+
+private def calendarSuite : List (IO Bool) :=
+  let samples : List Date :=
+    [today, today.next, ⟨2026, 11, 3⟩, ⟨2027, 12, 3⟩, ⟨2026, 0, 3⟩, ⟨2026, 1, 3⟩, ⟨2026, 13, 3⟩]
+  [assertEq "Date.isLeapYear follows the Gregorian rule"
+      ([2024, 2026, 1900, 2000].map Date.isLeapYear) [true, false, false, true],
+    assertEq "Date.daysInMonth"
+      ([(2026, 2), (2028, 2), (2026, 4), (2026, 11), (2026, 12)].map fun (y, m) =>
+        Date.daysInMonth y m)
+      [28, 29, 30, 30, 31],
+    assertEq "Date.step goes either way" (today.step .earlier, today.step .later)
+      (⟨2026, 12, 2⟩, ⟨2026, 12, 4⟩),
+    assertEq "Date.weekday counts from Sunday"
+      ([today, ⟨2000, 1, 1⟩, ⟨2024, 2, 29⟩, ⟨2026, 12, 6⟩].map Date.weekday) [4, 6, 4, 0],
+    assertEq "Date.iso pads every part" (today.iso, (⟨33, 1, 2⟩ : Date).iso)
+      ("2026-12-03", "0033-01-02"),
+    assertTrue "Date.sameTitle agrees with comparing the titles"
+      (samples.all fun a => samples.all fun b => a.sameTitle b == (a.title == b.title)),
+    assertTrue "Date.sameTitle tells neighbouring days apart" !(today.sameTitle today.next),
+    assertEq "Date.ofIso? reads an ISO date" (Date.ofIso? "2026-12-03") (some today),
+    assertEq "Date.ofIso? trims and takes short parts" (Date.ofIso? "  2026-12-3 ") (some today),
+    assertEq "Date.ofIso? rejects a day that does not exist" (Date.ofIso? "2026-02-30") none,
+    assertEq "Date.ofIso? rejects other shapes"
+      (["20261203", "2026-12", "a-b-c", "1-1", ""].map Date.ofIso?) [none, none, none, none, none]]
+
+private def layoutSuite : List (IO Bool) :=
+  [assertEq "Folder.parse? reads the two directory names"
+      (["journals", "pages", "Journals", "notes"].map Folder.parse?)
+      [some .journals, some .pages, none, none],
+    assertEq "PageFile.ofStem adds the extension" (PageFile.ofStem "Lean") "Lean.org",
+    assertEq "PageFile.hasExtension" (["a.org", "a.md", "org"].map PageFile.hasExtension)
+      [true, false, false],
+    assertEq "PageFile.stem? takes the extension off" (PageFile.stem? "2026_12_03.org")
+      (some "2026_12_03"),
+    assertEq "PageFile.stem? needs a name and the extension" ([".org", "a.md"].map PageFile.stem?)
+      [none, none],
+    assertEq "PageFile.path joins folder and file" (PageFile.path .pages "Lean.org")
+      "pages/Lean.org",
+    assertEq "PageFile.split? reads a path back" (PageFile.split? "journals/2026_12_03.org")
+      (some (.journals, "2026_12_03.org")),
+    assertEq "PageFile.split? wants one known directory level"
+      (["notes/a.org", "a.org", "pages/a/b.org"].map PageFile.split?) [none, none, none],
+    assertEq "PageId.isJournal" ((PageId.journal today).isJournal, (PageId.named "Lean").isJournal)
+      (true, false)]
+
+private def linkSuite : List (IO Bool) :=
+  let anything : String → Bool := fun _ => true
+  [assertEq "Link.isTagChar stops at punctuation and space"
+      ("a한-_,.;:!?()[]\"'# ".toList.map Link.isTagChar)
+      ([true, true, true, true] ++ List.replicate 14 false),
+    assertEq "Link.segments of nothing" (Link.segments "") [],
+    assertEq "Link.segments of plain text" (Link.segments "plain text") [.plain "plain text"],
+    assertEq "Link.segments cuts out links and tags"
+      (Link.segments "see [[Page One]] and [[Other][label]] #tag, not [#A] or [[https://x.y]]")
+      [.plain "see ", .ref "[[Page One]]" "Page One", .plain " and ",
+        .ref "[[Other][label]]" "Other", .plain " ", .ref "#tag" "tag",
+        .plain ", not [#A] or [[https://x.y]]"],
+    assertTrue "Link.anyRef finds a link" (Link.anyRef "a [[Lean]] b" (· == "Lean")),
+    assertTrue "Link.anyRef finds the target of a labelled link"
+      (Link.anyRef "[[Other][label]]" (· == "Other")),
+    assertTrue "Link.anyRef finds a tag after a link" (Link.anyRef "[[Lean]] #tag." (· == "tag")),
+    assertTrue "Link.anyRef finds a tag after an unclosed link" (Link.anyRef "[[abc #t" (· == "t")),
+    assertTrue "Link.anyRef: no reference matches" !(Link.anyRef "[[Lean]] #tag" (· == "other")),
+    assertEq "Link.anyRef sees no reference in these"
+      (["plain", "", "[[https://x.y]]", "[#A]", "a#b", "#+TITLE: x", "[[ ]]", "#"].map
+        (Link.anyRef · anything))
+      (List.replicate 8 false),
+    assertEq "Link.blockRef? reads the id and what follows"
+      (Link.blockRef? s!"{targetId})) tail".toList) (some (targetId, " tail".toList)),
+    assertEq "Link.blockRef? needs the closing parentheses"
+      (Link.blockRef? s!"{targetId}) tail".toList) none,
+    assertEq "Link.blockRef? needs a UUID" (Link.blockRef? "word))".toList) none,
+    assertTrue "Link.hasBlockRefLower finds the reference, ignoring case"
+      (Link.hasBlockRefLower s!"a (({targetId.toUpper})) b" targetId),
+    assertTrue "Link.hasBlockRefLower: a reference at the very end"
+      (Link.hasBlockRefLower s!"(({targetId}))" targetId),
+    assertTrue "Link.hasBlockRefLower: another id"
+      !(Link.hasBlockRefLower s!"((00000000-0000-4000-8000-000000000000))" targetId),
+    assertTrue "Link.hasBlockRefLower: an id that differs in its last digit"
+      !(Link.hasBlockRefLower s!"(({targetId.dropEnd 1}6))" targetId),
+    assertTrue "Link.hasBlockRefLower: not closed"
+      !(Link.hasBlockRefLower s!"(({targetId}) and more" targetId),
+    assertTrue "Link.hasBlockRefLower: the bare id is no reference"
+      !(Link.hasBlockRefLower s!"see {targetId} here" targetId),
+    assertTrue "Link.hasBlockRefLower: text too short to hold one"
+      !(Link.hasBlockRefLower "((abc))" targetId),
+    assertTrue "Link.hasBlockRefLower: an id of the wrong length"
+      !(Link.hasBlockRefLower "((abc)) and enough text to hold a whole reference" "abc"),
+    assertEq "Uuid.isHexByte takes digits and a-f in either case"
+      ("09afAF/:gG`@".toList.map fun c => Uuid.isHexByte c.toNat.toUInt8)
+      ([true, true, true, true, true, true] ++ List.replicate 6 false),
+    assertTrue "Uuid.isUuidAt reads a UUID inside a text" (Uuid.isUuidAt s!"xx{targetId}yy" 2),
+    assertTrue "Uuid.isUuidAt takes upper case" (Uuid.isUuidAt targetId.toUpper 0),
+    assertTrue "Uuid.isUuidAt: off by one" !(Uuid.isUuidAt s!"xx{targetId}yy" 1),
+    assertTrue "Uuid.isUuidAt: too few bytes left" !(Uuid.isUuidAt targetId 1),
+    assertTrue "Uuid.isUuidAt: a hyphen out of place"
+      !(Uuid.isUuidAt "111111112-222-4333-8444-555555555555" 0),
+    assertTrue "Uuid.isUuidAt: a letter past f"
+      !(Uuid.isUuidAt "1111111g-2222-4333-8444-555555555555" 0)]
+
+private def pageSuite : List (IO Bool) :=
+  let level (n : Nat) : Block := { level := n }
+  let folded := page.toggleFold 1
+  [assertTrue "Page.isBlank: an empty page" ({} : Page).isBlank,
+    assertTrue "Page.isBlank: a preamble is worth keeping"
+      !({ preamble := ["#+TITLE: x"] } : Page).isBlank,
+    assertTrue "Page.isBlank: a block is worth keeping" !page.isBlank,
+    assertEq "Page.levelAt reads the level, 0 past the end" ([0, 2, 4, 5].map page.levelAt)
+      [1, 2, 1, 0],
+    assertEq "Page.slice takes [start, stop)" ((page.slice 1 3).toList.map Block.headText)
+      ["Study Lean #lean", "DONE first proof"],
+    assertEq "Page.slice past the end" (page.slice 4 9).size 1,
+    assertEq "Page.splice replaces a range" (heads (page.splice 1 4 #[{ title := "x" }]))
+      ["TODO buy milk [[Groceries]]", "x", "last"],
+    assertEq "Page.splice inserts into an empty range"
+      (heads (page.splice 5 5 #[{ title := "x" }])).getLast? (some "x"),
+    assertEq "Page.splice deletes with no replacement" (page.splice 0 4 #[]).size 1,
+    assertEq "Page.splice keeps the preamble"
+      (({ preamble := ["p"], blocks := #[level 1] } : Page).splice 0 1 #[]) { preamble := ["p"] },
+    assertEq "Page.prevSibling? finds the block above on the same level"
+      ([3, 4].map page.prevSibling?) [some 2, some 1],
+    assertEq "Page.prevSibling?: a first child and the first block have none"
+      ([2, 0].map page.prevSibling?) [none, none],
+    assertEq "Page.relevel moves a subtree up"
+      ((Page.relevel #[level 2, level 3, level 4] 1).toList.map (·.level)) [1, 2, 3],
+    assertEq "Page.relevel moves a subtree down"
+      ((Page.relevel #[level 1, level 2] 4).toList.map (·.level)) [4, 5],
+    assertEq "Page.relevel never goes above the first level"
+      ((Page.relevel #[level 3, level 1] 1).toList.map (·.level)) [1, 1],
+    assertEq "Page.relevel of nothing" (Page.relevel #[] 3) #[],
+    assertEq "Page.toggleFold folds a block with children"
+      (folded.map fun p => (p.get? 1).map (·.collapsed)) (some (some true)),
+    assertEq "Page.toggleFold unfolds it again" (folded.bind (·.toggleFold 1)) (some page),
+    assertEq "Page.toggleFold: a block without children" (page.toggleFold 0) none,
+    assertEq "Page.toggleFold: past the end" (page.toggleFold 9) none]
+
 def suite : List (IO Bool) :=
-  dateSuite ++ orgSuite ++ outlineSuite ++ pageIdSuite ++ markupSuite ++ blockRefSuite
+  dateSuite ++ orgSuite ++ outlineSuite ++ pageIdSuite ++ markupSuite ++ blockRefSuite ++
+    textSuite ++
+    blockSuite ++
+    calendarSuite ++
+    layoutSuite ++
+    linkSuite ++
+    pageSuite
 
 end Tests.DomainSpec

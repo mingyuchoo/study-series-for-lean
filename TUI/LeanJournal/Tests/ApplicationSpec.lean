@@ -541,6 +541,11 @@ private def programSuite : List (IO Bool) :=
   let wrote :=
     runScript (keys "ohi" ++ [.key .esc] ++ keys ":wq" ++ [.key .enter, .key (.char 'j')])
   let themed := runScript (keys ":theme dark" ++ [.key .enter] ++ keys " l")
+  let ports := scriptedPorts { rows := 30, cols := 100 }
+  let page := Org.parse journalText
+  let started := ((Program.start ports .emacs "notes" { theme := .dark }).run { signals := [] }).1
+  let looped (display : Program.Display) : Script :=
+    ((Program.loop ports (.running started) display).run { signals := [] }).2
   [assertEq "Program performs the persist effect each time a setting changes" themed.stored
       [{ theme := .dark }, { language := .korean, theme := .dark }],
     assertEq "Program re-renders only when the state changed" navigated.presented 3,
@@ -552,7 +557,534 @@ private def programSuite : List (IO Bool) :=
     assertEq "Program performs the write effect with rendered Org text" wrote.written
       [(journalPath,
           "* TODO buy milk [[Groceries]]\n* hi\n" ++ (journalText.splitOn "]]\n").getD 1 "")],
-    assertEq "Program halts after :wq succeeded" wrote.signals.length 1]
+    assertEq "Program halts after :wq succeeded" wrote.signals.length 1,
+    assertEq "Program.perform writes the page as Org text"
+      (let (event, script) :=
+        (Program.perform ports (.write (.journal today) page)).run { signals := [] }
+       (event, script.written))
+      (.written (.journal today) page none, [(journalPath, journalText)]),
+    assertEq "Program.perform reads the graph again"
+      ((Program.perform ports .rescan).run { signals := [] }).1 (.scanned sampleFiles),
+    assertEq "Program.perform stores the settings"
+      (let (event, script) :=
+        (Program.perform ports (.persist { theme := .dark })).run { signals := [] }
+       (event, script.stored))
+      (.persisted none, [{ theme := .dark }]),
+    assertEq "Program.start asks the ports for viewport, day, graph and entropy"
+      (started.viewport, started.today, started.seed, blockCount (.running started))
+      ({ rows := 30, cols := 100 }, today, 7, 5),
+    assertEq "Program.start takes keymap, graph name and settings as given"
+      (started.keymap, started.graph, started.preferences) (.emacs, "notes", { theme := .dark }),
+    assertEq "Program.loop presents a stale display before reading" (looped .stale).presented 1,
+    assertEq "Program.loop does not present a current display" (looped .current).presented 0,
+    assertEq "Program.loop on the halted state reads nothing"
+      (((Program.loop ports .halted).run { signals := [.idle] }).2.signals.length) 1]
+
+/-- `ab|cd`: a draft with the cursor in the middle. -/
+private def midDraft : LineBuffer :=
+  (LineBuffer.ofString "abcd").moveLeft.moveLeft
+
+private def lineBufferSuite : List (IO Bool) :=
+  let words := LineBuffer.ofString "foo bar_1  "
+  [assertEq "LineBuffer.before is the text left of the cursor"
+      (midDraft.before, (LineBuffer.atStart "ab").before) (['a', 'b'], []),
+    assertEq "LineBuffer.moveLeft steps over one character" (midDraft.cursor, midDraft.toString)
+      (2, "abcd"),
+    assertEq "LineBuffer.moveLeft stops at the start" (LineBuffer.atStart "ab").moveLeft
+      (LineBuffer.atStart "ab"),
+    assertEq "LineBuffer.deleteBackward removes the character before the cursor"
+      (midDraft.deleteBackward.toString, midDraft.deleteBackward.cursor) ("acd", 1),
+    assertEq "LineBuffer.deleteBackward at the start does nothing"
+      (LineBuffer.atStart "ab").deleteBackward (LineBuffer.atStart "ab"),
+    assertEq "LineBuffer.deleteForward removes the character under the cursor"
+      (midDraft.deleteForward.toString, midDraft.deleteForward.cursor) ("abd", 2),
+    assertEq "LineBuffer.deleteForward at the end does nothing"
+      (LineBuffer.ofString "ab").deleteForward (LineBuffer.ofString "ab"),
+    assertEq "LineBuffer.moveWordBackward skips separators, then one word"
+      (words.moveWordBackward.cursor, words.moveWordBackward.toString) (4, "foo bar_1  "),
+    assertEq "LineBuffer.moveWordBackward twice reaches the first word"
+      words.moveWordBackward.moveWordBackward.cursor 0,
+    assertEq "LineBuffer.moveWordBackward at the start does nothing"
+      (LineBuffer.atStart "ab").moveWordBackward (LineBuffer.atStart "ab"),
+    assertEq "LineBuffer.killToEnd cuts what follows the cursor" midDraft.killToEnd
+      (LineBuffer.ofString "ab", "cd"),
+    assertEq "LineBuffer.killToStart cuts what precedes the cursor" midDraft.killToStart
+      (LineBuffer.atStart "cd", "ab")]
+
+private def journalPage : Page :=
+  Org.parse journalText
+
+private def boardAt (selected : Nat) : Board :=
+  { page := journalPage, selected := selected }
+
+private def boardHeads (board : Board) : List String :=
+  board.page.blocks.toList.map Block.headText
+
+private def boardLevels (board : Board) : List Nat :=
+  board.page.blocks.toList.map (·.level)
+
+private def boardSuite : List (IO Bool) :=
+  let foldedPage := (journalPage.toggleFold 1).getD journalPage
+  let folded (selected : Nat) : Board := { page := foldedPage, selected := selected }
+  let nested : Page := (Org.parse "* a\n** b\n")
+  [assertEq "Board.focused? is the block under the cursor" ((boardAt 1).focused?.map Block.headText)
+      (some "Study Lean #lean"),
+    assertEq "Board.focused? past the end" (boardAt 9).focused? none,
+    assertEq "Board.moveBy steps down and up"
+      (((boardAt 1).moveBy .down 2).selected, ((boardAt 3).moveBy .up 2).selected) (3, 1),
+    assertEq "Board.moveBy stops at the ends"
+      (((boardAt 1).moveBy .down 10).selected, ((boardAt 3).moveBy .up 10).selected) (4, 0),
+    assertEq "Board.moveBy by nothing stays"
+      (((boardAt 2).moveBy .down 0).selected, ((boardAt 2).moveBy .up 0).selected) (2, 2),
+    assertEq "Board.moveBy passes over folded blocks"
+      (((folded 1).moveBy .down 1).selected, ((folded 4).moveBy .up 1).selected) (4, 1),
+    assertEq "Board.moveBy from a hidden block counts from the top"
+      (((folded 2).moveBy .down 1).selected, ((folded 2).moveBy .down 9).selected,
+        ((folded 2).moveBy .up 1).selected)
+      (1, 4, 0),
+    assertEq "Board.moveBy on an empty page" (({ selected := 3 } : Board).moveBy .down 1)
+      { selected := 3 },
+    assertEq "Board.selectFirst" (boardAt 3).selectFirst.selected 0,
+    assertEq "Board.selectLast" (boardAt 0).selectLast.selected 4,
+    assertEq "Board.selectLast stops on the block the last one is folded into"
+      ({ page := (nested.toggleFold 0).getD nested } : Board).selectLast.selected 0,
+    assertEq "Board.selectLast on an empty page" ({} : Board).selectLast.selected 0]
+
+private def historySuite : List (IO Bool) :=
+  let history : History Nat := { undo := [1], redo := [9] }
+  let full := (List.range 60).foldl History.record ({} : History Nat)
+  [assertEq "History.record pushes and drops the redo branch" (history.record 2)
+      { undo := [2, 1], redo := [] },
+    assertEq "History.record keeps the newest snapshots only" (full.undo.length, full.undo.head?)
+      (History.capacity, some 59),
+    assertEq "History.back restores the last snapshot" (history.back 2)
+      (some (1, { undo := [], redo := [2, 9] })),
+    assertEq "History.back with nothing to undo" (({} : History Nat).back 2) none,
+    assertEq "History.forward restores what was undone" (history.forward 2)
+      (some (9, { undo := [2, 1], redo := [] })),
+    assertEq "History.forward with nothing to redo" (({} : History Nat).forward 2) none,
+    assertEq "History.forward undoes History.back"
+      ((history.back 2).bind fun (restored, after) => after.forward restored) (some (2, history))]
+
+private def librarySuite : List (IO Bool) :=
+  let library := Library.ofFiles sampleFiles
+  let groceries := PageId.ofTitle "Groceries"
+  let lean := PageId.ofTitle "Lean"
+  let changed := Org.parse "* changed\n"
+  let edited := library.setPage groceries changed
+  let refreshed :=
+    edited.refresh [("pages/Groceries.org", "* on disk\n"), ("pages/New.org", "* new\n")]
+  let orphaned := edited.refresh []
+  let refs := Library.ofFiles refFiles
+  [assertEq "Library.find? finds a page" ((library.find? groceries).map (·.id)) (some groceries),
+    assertEq "Library.find? ignores the case of the name"
+      ((library.find? (.named "groceries")).map (·.id)) (some groceries),
+    assertEq "Library.find? of a missing page" (library.find? (.named "Nowhere")) none,
+    assertEq "Library.find? of a file outside the layout" (library.find? (.named "ignored")) none,
+    assertEq "Library.refText? is the heading without markup" (refs.refText? targetId)
+      (some "TODO target idea"),
+    assertEq "Library.refText? ignores the case of the id" (refs.refText? targetId.toUpper)
+      (some "TODO target idea"),
+    assertEq "Library.refText? of an unknown id"
+      (refs.refText? "00000000-0000-4000-8000-000000000000") none,
+    assertEq "Library.dirtyDocs of a graph as read" library.dirtyDocs #[],
+    assertEq "Library.dirtyDocs are the edited pages" (edited.dirtyDocs.map (·.id)) #[groceries],
+    assertEq "Library.refresh keeps unsaved content next to the new file content"
+      ((refreshed.get groceries).page, (refreshed.get groceries).disk)
+      (changed, Org.parse "* on disk\n"),
+    assertEq "Library.refresh reads new files and forgets removed ones"
+      ((refreshed.find? (.named "New")).map (·.page), refreshed.find? lean)
+      (some (Org.parse "* new\n"), none),
+    assertEq "Library.refresh still counts the unsaved page" refreshed.dirtyCount 1,
+    assertEq "Library.refresh keeps an unsaved page whose file is gone"
+      ((orphaned.get groceries).page, orphaned.dirtyCount, orphaned.docs.size) (changed, 1, 1),
+    assertTrue "Page.identical: equal pages" (Page.identical journalPage (Org.parse journalText)),
+    assertTrue "Page.identical: a block differs"
+      !(Page.identical journalPage (journalPage.modify 4 (·.cycleMarker))),
+    assertTrue "Page.identical: the preamble differs"
+      !(Page.identical journalPage { journalPage with preamble := ["#+TITLE: x"] }),
+    assertTrue "Page.identical: a block more" !(Page.identical {} changed),
+    assertEq "Document.isPresent: in memory, on disk, or neither"
+      ([({ id := lean, page := changed } : Document), { id := lean, disk := changed },
+            { id := lean }].map
+        (·.isPresent))
+      [true, true, false]]
+
+private def resultsSuite : List (IO Bool) :=
+  let hit (name : String) : Hit := { page := .named name, label := .page }
+  let two : Results := { listing := .pages, hits := #[hit "a", hit "b"] }
+  let none' : Results := { listing := .pages }
+  [assertEq "Results.normalize clamps the cursor"
+      (({ two with selected := 9 } : Results).normalize.selected) 1,
+    assertEq "Results.normalize on an empty list"
+      (({ none' with selected := 9 } : Results).normalize.selected) 0,
+    assertEq "Results.move moves the cursor" ((two.move (· + 1)).selected) 1,
+    assertEq "Results.move stops at the last hit" (((two.move (· + 1)).move (· + 1)).selected) 1,
+    assertEq "Results.move stops at the first hit" ((two.move (· - 1)).selected) 0,
+    assertEq "Results.focused? is the hit under the cursor"
+      (({ two with selected := 1 } : Results).focused?.map (·.page)) (some (.named "b")),
+    assertEq "Results.focused? on an empty list" none'.focused? none,
+    assertEq "Lens.normalize clamps a result list"
+      (Lens.normalize (.results { two with selected := 9 })) (.results { two with selected := 1 }),
+    assertEq "Lens.normalize leaves the outline" (Lens.normalize .outline) .outline,
+    assertEq "Footer.chromeRows: a prompt takes two more rows"
+      (Footer.prompt.chromeRows - Footer.bar.chromeRows) 2,
+    assertEq "Viewport.bodySlots is what the chrome leaves"
+      (({ rows := 24 } : Viewport).bodySlots .bar, ({ rows := 24 } : Viewport).bodySlots .prompt)
+      (17, 15),
+    assertEq "Viewport.bodySlots of a terminal smaller than the chrome"
+      (({ rows := 5 } : Viewport).bodySlots .bar) 0]
+
+private def settingsSuite : List (IO Bool) :=
+  let languages : List Language := [.english, .korean]
+  let themes : List Theme := [.system, .light, .dark]
+  [assertEq "CalendarPane.toggle" ([CalendarPane.shown, .hidden].map CalendarPane.toggle)
+      [.hidden, .shown],
+    assertEq "Keymap.toggle" ([Keymap.helix, .emacs].map Keymap.toggle) [.emacs, .helix],
+    assertEq "Language.toggle" (languages.map Language.toggle) [.korean, .english],
+    assertEq "Language.code" (languages.map Language.code) ["en", "ko"],
+    assertEq "Language.label is in the language itself" (languages.map Language.label)
+      ["English", "한국어"],
+    assertEq "Language.parse? reads every code back" (languages.map fun l => Language.parse? l.code)
+      (languages.map some),
+    assertEq "Language.parse? reads names, trimmed and in any case"
+      ([" KO ", "English", "한글", "kr", "영어"].map Language.parse?)
+      [some .korean, some .english, some .korean, some .korean, some .english],
+    assertEq "Language.parse? of something else" (["", "fr"].map Language.parse?) [none, none],
+    assertEq "Theme.name" (themes.map Theme.name) ["system", "light", "dark"],
+    assertEq "Theme.next goes round" (themes.map Theme.next) [.light, .dark, .system],
+    assertEq "Theme.parse? reads every name back" (themes.map fun t => Theme.parse? t.name)
+      (themes.map some),
+    assertEq "Theme.parse? reads other spellings"
+      ([" Dark ", "auto", "default", "라이트", "다크", "시스템"].map Theme.parse?)
+      [some .dark, some .system, some .system, some .light, some .dark, some .system],
+    assertEq "Theme.parse? of something else" (["", "blue"].map Theme.parse?) [none, none]]
+
+private def dialogueSuite : List (IO Bool) :=
+  let command : Prompt := { purpose := .command }
+  let inline : Prompt := { purpose := .block {} .fresh }
+  let hxPrompt := Dialogue.prompting .helix command
+  let emPrompt := Dialogue.prompting .emacs command
+  [assertEq "Prompt.isInline: a block is edited in place" (inline.isInline, command.isInline)
+      (true, false),
+    assertEq "Dialogue.keymap"
+      ((Dialogue.browsing .helix).keymap, (Dialogue.browsing .emacs).keymap) (.helix, .emacs),
+    assertEq "Dialogue.prompting opens the keymap's own prompt state" (hxPrompt, emPrompt)
+      (.helix (.prompt command), .emacs (.minibuffer command .idle)),
+    assertEq "Dialogue.prompt? is the open prompt" (hxPrompt.prompt?, emPrompt.prompt?)
+      (some command, some command),
+    assertEq "Dialogue.prompt? while browsing" (Dialogue.browsing .helix).prompt? none,
+    assertEq "Dialogue.helping opens the keymap's help state"
+      (Dialogue.helping .helix, Dialogue.helping .emacs 3) (.helix (.help 0), .emacs (.help 3)),
+    assertEq "Dialogue.helpScroll? is how far help is scrolled"
+      ((Dialogue.helping .helix 2).helpScroll?, (Dialogue.helping .emacs 3).helpScroll?)
+      (some 2, some 3),
+    assertEq "Dialogue.helpScroll? outside help" (hxPrompt.helpScroll?) none,
+    assertEq "Dialogue.withKeymap keeps help open, back at its top"
+      ((Dialogue.helping .helix 5).withKeymap .emacs) (Dialogue.helping .emacs 0),
+    assertEq "Dialogue.withKeymap leaves a prompt for browsing" (hxPrompt.withKeymap .emacs)
+      (Dialogue.browsing .emacs),
+    assertEq "Dialogue.withKeymap drops a pending key"
+      ((Dialogue.helix (.normal .goto)).withKeymap .helix) (Dialogue.browsing .helix)]
+
+private def outlinerSuite : List (IO Bool) :=
+  let empty : Board := {}
+  let extra : Array Block := #[{ title := "x" }]
+  let folded := Outliner.foldFocused (boardAt 1)
+  [assertEq "Outliner.focused? is the block under the cursor"
+      ((Outliner.focused? (boardAt 1)).map Block.headText) (some "Study Lean #lean"),
+    assertEq "Outliner.focused? of an empty outline" (Outliner.focused? empty) none,
+    assertEq "Outliner.amend rewrites the focused block and returns it"
+      ((Outliner.amend Block.cycleMarker (boardAt 1)).map fun (block, board) =>
+        (block.marker, boardHeads board, board.selected))
+      (some (some .todo, [milk, "TODO Study Lean #lean", "DONE first proof", "notes", "last"], 1)),
+    assertTrue "Outliner.amend of an empty outline" (Outliner.amend Block.cycleMarker empty).isNone,
+    assertEq "Outliner.copyFocused takes the block with its descendants"
+      ((Outliner.copyFocused (boardAt 1)).map fun blocks => blocks.toList.map Block.headText)
+      (some ["Study Lean #lean", "DONE first proof", "notes"]),
+    assertEq "Outliner.copyFocused of an empty outline" (Outliner.copyFocused empty) none,
+    assertEq "Outliner.removeFocused takes the subtree out"
+      ((Outliner.removeFocused (boardAt 1)).map fun (blocks, board) =>
+        (blocks.size, boardHeads board, board.selected))
+      (some (3, [milk, "last"], 1)),
+    assertTrue "Outliner.removeFocused of an empty outline" (Outliner.removeFocused empty).isNone,
+    assertEq "Outliner.insertNear before the focus"
+      (let board := Outliner.insertNear .before extra (boardAt 1)
+       (boardHeads board, board.selected))
+      ([milk, "x", "Study Lean #lean", "DONE first proof", "notes", "last"], 1),
+    assertEq "Outliner.insertNear after the focused subtree"
+      (let board := Outliner.insertNear .after extra (boardAt 1)
+       (boardHeads board, board.selected))
+      ([milk, "Study Lean #lean", "DONE first proof", "notes", "x", "last"], 4),
+    assertEq "Outliner.raiseFocused swaps with the sibling above"
+      ((Outliner.raiseFocused (boardAt 1)).map fun board => (boardHeads board, board.selected))
+      (some (["Study Lean #lean", "DONE first proof", "notes", milk, "last"], 0)),
+    assertEq "Outliner.raiseFocused at the top" (Outliner.raiseFocused (boardAt 0)) none,
+    assertEq "Outliner.lowerFocused swaps with the sibling's subtree below"
+      ((Outliner.lowerFocused (boardAt 0)).map fun board => (boardHeads board, board.selected))
+      (some (["Study Lean #lean", "DONE first proof", "notes", milk, "last"], 3)),
+    assertEq "Outliner.lowerFocused at the bottom" (Outliner.lowerFocused (boardAt 4)) none,
+    assertEq "Outliner.indentFocused takes the subtree one level down"
+      ((Outliner.indentFocused (boardAt 1)).map boardLevels) (some [1, 2, 3, 3, 1]),
+    assertEq "Outliner.indentFocused without a sibling above" (Outliner.indentFocused (boardAt 0))
+      none,
+    assertEq "Outliner.outdentFocused takes the block one level up"
+      ((Outliner.outdentFocused (boardAt 2)).map boardLevels) (some [1, 1, 1, 2, 1]),
+    assertEq "Outliner.outdentFocused on the first level" (Outliner.outdentFocused (boardAt 0))
+      none,
+    assertEq "Outliner.foldFocused folds" (folded.map (·.1)) (some true),
+    assertEq "Outliner.foldFocused unfolds again"
+      (folded.bind fun (_, board) => Outliner.foldFocused board) (some (false, boardAt 1)),
+    assertTrue "Outliner.foldFocused without children" (Outliner.foldFocused (boardAt 0)).isNone]
+
+private def curationAt (selected : Nat) : BlockCuration :=
+  { outline := boardAt selected, timeline := {}, register := none }
+
+private def curationSuite : List (IO Bool) :=
+  let study := "Study Lean #lean"
+  let at1 := curationAt 1
+  let nowhere : BlockCuration := { outline := {}, timeline := {}, register := none }
+  let (cycled, cycleReport) := at1.cycle
+  let (kept, keepReport) := at1.delete .keep
+  let (dropped, dropReport) := at1.delete .discard
+  let (yanked, yankReport) := at1.yank
+  let (pasted, pasteReport) := yanked.paste .after
+  let (pastedBefore, _) := yanked.paste .before
+  let (appended, appendReport) := at1.append "TODO x"
+  let (raised, raiseReport) := at1.moveUp
+  let (lowered, lowerReport) := (curationAt 0).moveDown
+  let (indented, indentReport) := at1.indent
+  let (outdented, outdentReport) := (curationAt 2).outdent
+  let (folded, foldReport) := at1.fold
+  let (unfolded, unfoldReport) := folded.fold
+  let (planned, planReport) := at1.plan .scheduled (some today)
+  let (identified, identifyReport) := at1.identify targetId
+  let (adopted, adoptReport) := at1.adopt (boardAt 3) (boardAt 4) (.updated "last")
+  let (undone, undoReport) := cycled.undo
+  let (redone, redoReport) := undone.redo
+  let untouched (result : BlockCuration × Report) (before : BlockCuration) : Bool :=
+    result.1 == before
+  [assertEq "Curation.cycle reports the new keyword" cycleReport
+      (.marked s!"TODO {study}" (some .todo)),
+    assertEq "Curation.cycle checkpoints the outline it changed" cycled.timeline.undo [boardAt 1],
+    assertEq "Curation.cycle with nothing selected" nowhere.cycle (nowhere, .nothingSelected),
+    assertEq "Curation.delete reports the subtree" keepReport (.deleted study 3 .keep),
+    assertEq "Curation.delete keeps the subtree in the register"
+      (boardHeads kept.outline, kept.register.map (·.size), kept.timeline.undo.length)
+      ([milk, "last"], some 3, 1),
+    assertEq "Curation.delete can discard instead" (dropReport, dropped.register, dropped.outline)
+      (.deleted study 3 .discard, none, kept.outline),
+    assertEq "Curation.delete with nothing selected" (nowhere.delete .keep)
+      (nowhere, .nothingSelected),
+    assertEq "Curation.yank fills the register and leaves the outline"
+      (yankReport, yanked.register.map (·.size), yanked.outline, yanked.timeline.undo)
+      (.yanked study 3, some 3, boardAt 1, []),
+    assertEq "Curation.yank with nothing selected" nowhere.yank (nowhere, .nothingSelected),
+    assertEq "Curation.paste puts the register after the focused subtree"
+      (pasteReport, boardHeads pasted.outline, pasted.outline.selected)
+      (.pasted 3,
+        [milk, study, "DONE first proof", "notes", study, "DONE first proof", "notes", "last"], 4),
+    assertEq "Curation.paste before the focus" pastedBefore.outline.selected 1,
+    assertEq "Curation.paste with an empty register" (at1.paste .after) (at1, .registerEmpty),
+    assertEq "Curation.append adds a block after the subtree and focuses it"
+      (appendReport, boardHeads appended.outline, appended.outline.selected,
+        appended.outline.focused?.bind (·.marker))
+      (.added "TODO x", [milk, study, "DONE first proof", "notes", "TODO x", "last"], 4,
+        some .todo),
+    assertEq "Curation.append to an empty outline" (boardHeads (nowhere.append "first").1.outline)
+      ["first"],
+    assertEq "Curation.moveUp" (raiseReport, raised.outline.selected, raised.timeline.undo.length)
+      (.movedUp study, 0, 1),
+    assertEq "Curation.moveUp at the top" (curationAt 0).moveUp (curationAt 0, .alreadyAtTop),
+    assertEq "Curation.moveUp with nothing selected" nowhere.moveUp (nowhere, .nothingSelected),
+    assertEq "Curation.moveDown" (lowerReport, lowered.outline.selected) (.movedDown milk, 3),
+    assertEq "Curation.moveDown at the bottom" (curationAt 4).moveDown
+      (curationAt 4, .alreadyAtBottom),
+    assertEq "Curation.indent" (indentReport, boardLevels indented.outline)
+      (.indented study, [1, 2, 3, 3, 1]),
+    assertEq "Curation.indent refused" (curationAt 0).indent (curationAt 0, .cannotIndent),
+    assertEq "Curation.outdent" (outdentReport, boardLevels outdented.outline)
+      (.outdented "DONE first proof", [1, 1, 1, 2, 1]),
+    assertEq "Curation.outdent refused" (curationAt 0).outdent (curationAt 0, .cannotOutdent),
+    assertEq "Curation.fold folds, then unfolds" (foldReport, unfoldReport, unfolded.outline)
+      (.folded study, .unfolded study, boardAt 1),
+    assertEq "Curation.fold without children" (curationAt 0).fold (curationAt 0, .nothingToFold),
+    assertEq "Curation.fold with nothing selected" nowhere.fold (nowhere, .nothingSelected),
+    assertEq "Curation.plan stamps the block"
+      (planReport, planned.outline.focused?.bind (·.planned? .scheduled))
+      (.planned .scheduled (some today), some today),
+    assertTrue "Curation.plan with nothing selected"
+      (untouched (nowhere.plan .deadline none) nowhere),
+    assertEq "Curation.identify gives the block an id"
+      (identifyReport, identified.outline.focused?.bind Block.id?)
+      (.identified study, some targetId),
+    assertEq "Curation.identify with nothing selected" (nowhere.identify targetId)
+      (nowhere, .nothingSelected),
+    assertEq "Curation.adopt takes the outline and checkpoints the origin"
+      (adoptReport, adopted.outline, adopted.timeline.undo)
+      (.updated "last", boardAt 4, [boardAt 3]),
+    assertEq "Curation.undo goes back" (undoReport, undone.outline) (.undone, boardAt 1),
+    assertEq "Curation.undo with no history" at1.undo (at1, .nothingToUndo),
+    assertEq "Curation.redo goes forward again" (redoReport, redone.outline)
+      (.redone, cycled.outline),
+    assertEq "Curation.redo with nothing undone" cycled.redo (cycled, .nothingToRedo)]
+
+private def compositionSuite : List (IO Bool) :=
+  let fresh : TextComposition := { draft := midDraft, killRing := {} }
+  let killed := fresh.kill LineBuffer.killToEnd
+  let killedAgain := killed.kill LineBuffer.killToEnd
+  [assertEq "Composition.edit applies a cursor movement" (fresh.edit LineBuffer.moveHome)
+      { draft := LineBuffer.atStart "abcd", killRing := {} },
+    assertEq "Composition.kill moves the cut text to the kill ring" killed
+      { draft := LineBuffer.ofString "ab", killRing := { text := "cd" } },
+    assertEq "Composition.kill of nothing keeps the kill ring" killedAgain killed,
+    assertEq "Composition.yank inserts the killed text" ((killed.yank 10).draft.toString) "abcd",
+    assertEq "Composition.yank stops at the limit" ((killed.yank 3).draft.toString) "abc",
+    assertEq "Composition.yank with an empty kill ring" (fresh.yank 10) fresh,
+    assertEq "Composition.type inserts at the cursor" ((fresh.type 5 'x').map (·.draft.toString))
+      (some "abxcd"),
+    assertTrue "Composition.type refuses a full draft" (fresh.type 4 'x').isNone]
+
+private def inquirySuite : List (IO Bool) :=
+  let library := Library.ofFiles sampleFiles
+  let refs := Library.ofFiles refFiles
+  let groceries := PageId.ofTitle "Groceries"
+  let yesterday : PageId := .journal today.prev
+  let places (results : Results) : List (PageId × Option Nat) :=
+    results.hits.toList.map fun hit => (hit.page, hit.block)
+  let labels (results : Results) : List HitLabel := results.hits.toList.map (·.label)
+  let linking : Block :=
+    { title := s!"[[Groceries]] and (({targetId}))",
+      body := ["#lean ((00000000-0000-4000-8000-000000000000))"] }
+  [assertEq "Inquiry.journalDays lists the journals, newest first" (Inquiry.journalDays library [])
+      [today, today.prev],
+    assertEq "Inquiry.journalDays merges further days in, once each"
+      (Inquiry.journalDays library [today.prev.prev, today.next, today, today.next])
+      [today.next, today, today.prev, today.prev.prev],
+    assertEq "Inquiry.pages lists journals, then pages by name"
+      ((Inquiry.pages library).listing, places (Inquiry.pages library))
+      (.pages,
+        [(.journal today, none), (yesterday, none), (groceries, none), (.named "Lean", none)]),
+    assertEq "Inquiry.pages marks unsaved pages"
+      (labels (Inquiry.pages (library.setPage groceries {})))
+      [.entry false, .entry false, .entry true, .entry false],
+    assertEq "Inquiry.search finds page titles first, then blocks, ignoring case"
+      (places (Inquiry.search library "LEAN")) [(.named "Lean", none), (.journal today, some 1)],
+    assertEq "Inquiry.search labels a block by its heading"
+      (labels (Inquiry.search library "first p")) [.block "DONE first proof"],
+    assertEq "Inquiry.search reads the workflow keyword and body lines"
+      (places (Inquiry.search library "todo buy"), places (Inquiry.search library "body line"))
+      ([(.journal today, some 0)], [(.journal today, some 3)]),
+    assertEq "Inquiry.search across lines" (places (Inquiry.search library "notes\nbody"))
+      [(.journal today, some 3)],
+    assertEq "Inquiry.search finds nothing"
+      ((Inquiry.search library "zebra").listing, (Inquiry.search library "zebra").hits)
+      (.search "zebra", #[]),
+    assertEq "Inquiry.backlinks finds the blocks that link to a page"
+      ((Inquiry.backlinks library groceries).listing, places (Inquiry.backlinks library groceries))
+      (.backlinks groceries, [(.journal today, some 0), (yesterday, some 0)]),
+    assertEq "Inquiry.backlinks follows tags, ignoring case"
+      (places (Inquiry.backlinks library (.named "LEAN"))) [(.journal today, some 1)],
+    assertEq "Inquiry.backlinks to a journal go by its title"
+      (places
+        (Inquiry.backlinks (library.setPage groceries (Org.parse "* see [[Dec 3rd, 2026]]\n"))
+          (.journal today)))
+      [(groceries, some 0)],
+    assertEq "Inquiry.backlinks: a mention is not a link"
+      (places (Inquiry.backlinks library (.named "milk"))) [],
+    assertEq "Inquiry.agenda lists open tasks, dated ones first"
+      ((Inquiry.agenda library today).listing, places (Inquiry.agenda library today))
+      (.agenda, [(yesterday, some 0), (.journal today, some 0)]),
+    assertEq "Inquiry.agenda marks what is overdue" (labels (Inquiry.agenda library today))
+      [.task (some (.deadline, ⟨2026, 12, 1⟩)) true "WAITING reply about [[Groceries]]",
+        .task none false milk],
+    assertEq "Inquiry.agenda: due today is not overdue"
+      (labels (Inquiry.agenda library ⟨2026, 12, 1⟩)).head?
+      (some (.task (some (.deadline, ⟨2026, 12, 1⟩)) false "WAITING reply about [[Groceries]]")),
+    assertEq "Inquiry.blockRefs finds the blocks that refer to a block"
+      ((Inquiry.blockRefs refs targetId.toUpper).listing,
+        places (Inquiry.blockRefs refs targetId.toUpper))
+      (.blockRefs, [(.journal today, some 0)]),
+    assertEq "Inquiry.blockRefs of something that is no id" (Inquiry.blockRefs refs "word").hits
+      #[],
+    assertEq "Inquiry.links lists linked pages, then the referred blocks that exist"
+      ((Inquiry.links refs linking).listing, (Inquiry.links refs linking).hits.toList)
+      (.links,
+        [{ page := groceries, label := .link "Groceries" },
+          { page := .named "lean", label := .link "lean" },
+          { page := .named "Ideas", block := some 1, label := .block "TODO target *idea*" }]),
+    assertEq "Inquiry.links of a block without links" (Inquiry.links refs { title := "plain" }).hits
+      #[]]
+
+private def sessionSuite : List (IO Bool) :=
+  let session := sess hx0
+  let emacs := sess em0
+  let command : Prompt := { purpose := .command, draft := midDraft }
+  let inline : Prompt := { purpose := .block {} .existing }
+  let results : Results := { listing := .pages }
+  let single := { session with journals := .single }
+  let cleared := { session with board := {} }
+  let tall := { session with helpExtent := { helix := 40, emacs := 10 } }
+  let small := { session with viewport := { rows := 3, cols := 80 } }
+  let composed := session.compose command (Composition.kill LineBuffer.killToEnd)
+  let curated := session.curate Curation.cycle
+  [assertEq "Session.say sets the notice" (session.say .helpShown).notice .helpShown,
+    assertEq "Session.enter moves the dialogue" (session.enter (.helping .helix 3)).dialogue
+      (.helping .helix 3),
+    assertEq "Session.browse returns to the keymap's resting state"
+      ((session.enter (.helping .helix 3)).browse.dialogue,
+        (emacs.enter (.prompting .emacs command)).browse.dialogue)
+      (.browsing .helix, .browsing .emacs),
+    assertEq "Session.closeLens shows the outline again"
+      ({ session with lens := .results results }.closeLens.lens) .outline,
+    assertEq "Session.request queues effects in order"
+      ((session.request .rescan).request (.persist {})).outbox [.rescan, .persist {}],
+    assertEq "Session.moveSelection changes the board"
+      (session.moveSelection (·.moveBy .down 2)).board (boardAt 2),
+    assertEq "Session.selectAt puts the cursor on a block" (session.selectAt 3).board.selected 3,
+    assertEq "Session.inputLimit depends on what is typed"
+      (Session.inputLimit inline, Session.inputLimit command)
+      (Session.blockLimit, Session.commandLimit),
+    assertEq "Session.browseSlots is the outline's share of the terminal"
+      (session.browseSlots, small.browseSlots) (17, 0),
+    assertEq "Session.pageStep is a screenful, at least one row" (session.pageStep, small.pageStep)
+      (17, 1),
+    assertEq "Session.halfPageStep is half of it, at least one row"
+      (session.halfPageStep, small.halfPageStep) (8, 1),
+    assertEq "Session.helpScrollLimit is what does not fit, per keymap"
+      (tall.helpScrollLimit, (tall.enter (.browsing .emacs)).helpScrollLimit) (23, 0),
+    assertEq "Session.sync copies the board into the library"
+      (session.library.dirtyCount, cleared.library.dirtyCount, cleared.sync.library.dirtyCount,
+        (cleared.sync.library.get cleared.current).page)
+      (0, 0, 1, {}),
+    assertEq "Session.feedNeighbour? leads down to the earlier day"
+      (session.feedNeighbour? .down, session.feedNeighbour? .up) (some today.prev, none),
+    assertEq "Session.feedNeighbour? outside the feed" (single.feedNeighbour? .down) none,
+    assertEq "Session.curate binds board, history and register and reports"
+      (curated.notice, curated.board.focused?.bind (·.marker), curated.history.undo)
+      (.report (.marked ("DOING" ++ milk.drop 4) (some .doing)), some .doing, [boardAt 0]),
+    assertEq "Session.compose keeps the prompt open on the new draft" composed.dialogue
+      (.prompting .helix { command with draft := LineBuffer.ofString "ab" }),
+    assertEq "Session.compose hands the kill ring back" composed.killRing { text := "cd" },
+    assertEq "Session.compose? applies an interaction that goes through"
+      ((session.compose? command (Composition.type 9 'x')).bind fun after =>
+        after.dialogue.prompt?.map (·.draft.toString))
+      (some "abxcd"),
+    assertTrue "Session.compose? leaves the session when it is refused"
+      (session.compose? command (Composition.type 4 'x')).isNone,
+    assertEq "Session.navigation starts from the page on the board"
+      (session.navigation.here, session.navigation.trail) (.journal today, []),
+    assertEq "Session.navigation sees unsaved changes of the board"
+      ((Archive.fetch cleared.current cleared.navigation.archive).dirty) true,
+    assertEq "Session.publication has no drafts for a graph as read" session.publication.drafts #[],
+    assertEq "Session.publication drafts the board's unsaved changes"
+      (cleared.publication.drafts.map (·.id)) #[.journal today],
+    assertEq "AppState.mapSession changes a live session and keeps the state"
+      (AppState.mapSession (·.say .helpShown) (.running session),
+        AppState.mapSession (·.say .helpShown) (.closing session))
+      (.running (session.say .helpShown), .closing (session.say .helpShown)),
+    assertEq "AppState.mapSession of the halted state"
+      (AppState.mapSession (·.say .helpShown) .halted) .halted]
 
 private def preferencesSuite : List (IO Bool) :=
   let korean := cmd hx0 "lang ko"
@@ -604,6 +1136,18 @@ def suite : List (IO Bool) :=
     feedSuite ++
     machineSuite ++
     contextSuite ++
-    programSuite
+    programSuite ++
+    lineBufferSuite ++
+    boardSuite ++
+    historySuite ++
+    librarySuite ++
+    resultsSuite ++
+    settingsSuite ++
+    dialogueSuite ++
+    outlinerSuite ++
+    curationSuite ++
+    compositionSuite ++
+    inquirySuite ++
+    sessionSuite
 
 end Tests.ApplicationSpec

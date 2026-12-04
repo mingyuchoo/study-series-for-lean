@@ -307,16 +307,18 @@ SCHEDULED: <2026-12-05 Sat>
 ```bash
 lake build                      # 빌드
 lake test                       # 테스트 (계층별 스펙)
+lake exe coverage               # 순수 함수의 정의 단위 커버리지 검사 (--list: 함수별 상태)
 lake exe lean-fmt format        # 포맷
 lake exe lean-fmt check --fix   # 포맷·스타일 검사 (고칠 수 있는 것은 고침)
 lake lint                       # 린트
 
-./scripts/run.sh [옵션]         # 포맷 → 린트 → 빌드 → 테스트 → 실행 (Windows: scripts/run.ps1)
+./scripts/run.sh [옵션]         # 포맷 → 린트 → 빌드 → 테스트 → 커버리지 → 실행 (Windows: scripts/run.ps1)
 ```
 
 - 테스트는 [Tests/](Tests)에 계층별로 있습니다: `DomainSpec`, `ApplicationSpec`, `PresentationSpec`, `TerminalSpec`, `PersistenceSpec`, `CliSpec`, `InfrastructureSpec`(임시 디렉터리에 실제로 읽고 쓰는 유일한 스펙). 전이 함수와 뷰가 순수 함수이므로 키 입력부터 화면 줄까지 IO 없이 검사합니다.
+- 순수 계층(`domain`, `application`, `presentation`, `terminal`, `persistence`, `LeanJournal.Cli`)의 공개 함수는 모두 테스트가 직접 부르거나 같은 계층의 정리가 다뤄야 합니다. Lean에는 줄·분기 커버리지 도구가 없어서, [Coverage.lean](Coverage.lean)이 컴파일된 환경을 읽어 이 규칙을 정의 단위로 검사합니다(`lake exe coverage`). 키 입력을 거쳐 간접적으로만 실행되는 함수는 세지 않습니다. 예외는 `Coverage.lean`의 `exemptModules`에 이유와 함께 적습니다: 언어별 문구 표(`Wording.English`, `Wording.Korean`)와 키 처리기(`Transitions/*`, `press`로 화면까지 검사). 인자가 없는 상수, `private` 정의, IO를 하는 정의는 대상이 아닙니다.
 - 도움말 줄 수는 표현 계층이 글에서 세어(`View.helpExtent`) 세션에 알려 주므로, 도움말에 줄을 더하거나 빼도 따로 맞출 숫자가 없습니다. 언어마다 줄 수가 같아야 한다는 것만 `PresentationSpec`이 확인합니다.
-- CI 워크플로([.github/workflows/lean_action_ci.yml](.github/workflows/lean_action_ci.yml))는 `leanprover/lean-action`으로 빌드·테스트·린트를 돌립니다.
+- CI 워크플로([.github/workflows/lean_action_ci.yml](.github/workflows/lean_action_ci.yml))는 `leanprover/lean-action`으로 빌드·테스트·린트를 돌리고, 이어서 커버리지 검사를 돌립니다.
 
 ## 릴리스
 
@@ -344,6 +346,7 @@ LeanJournal/                      워크스페이스 루트 = 컴포지션 루�
 ├── lakefile.lean                 계층 패키지 require, 실행 파일·테스트 타깃
 ├── Main.lean                     순수 계층과 어댑터를 조립, 실행 계획(`Cli.Launch`)을 수행 (effect)
 ├── LeanJournal/Cli.lean          CLI 옵션 파싱, 그래프·설정 디렉터리 결정, 실행 계획 (pure)
+├── Coverage.lean                 순수 함수의 정의 단위 커버리지 검사 (lake exe coverage)
 ├── Tests.lean, Tests/            계층별 스펙 (Domain/Application/Presentation/Terminal/Persistence/Cli/Infrastructure)
 ├── scripts/                      run · release 스크립트 (sh, ps1)
 └── packages/
@@ -426,7 +429,7 @@ LeanJournal/                      워크스페이스 루트 = 컴포지션 루�
 
 ### 증명된 것과 테스트로 확인한 것
 
-- **증명**: 모든 전이가 선택 커서를 범위 안에 둔다(`step_valid`), `halted`는 흡수 상태다(`step_halted`), 입력 커서는 텍스트를 벗어날 수 없다(`LineBuffer`는 zipper), 키 디코더는 타임아웃이 오면 어느 상태에서든 신호를 낸다(`KeyDecoder.step_timeout_emits`).
+- **증명**: 모든 전이가 선택 커서를 범위 안에 둔다(`step_valid`), `halted`는 흡수 상태다(`step_halted`), 입력 커서는 텍스트를 벗어날 수 없다(`LineBuffer`는 zipper), 입력 줄에서 커서를 옮겨도 글은 그대로이고 글자를 넣으면 꼭 한 글자 늘며 지워서 길어지지는 않는다(`LineBuffer.toString_moveLeft` 등), 키 디코더는 타임아웃이 오면 어느 상태에서든 신호를 낸다(`KeyDecoder.step_timeout_emits`).
 - **테스트**: Org 읽기 → 쓰기 왕복이 바이트 단위로 같다는 것, 아웃라인 연산, 두 키맵의 동작, 저장·종료 흐름, 화면 폭 계산, 키 디코딩, 그래프 경로 검사와 설정 파일 왕복, 백업 계획, CLI 옵션·그래프 디렉터리 결정·실행 계획은 `lake test`의 스펙으로 확인합니다. Org 왕복은 정리로 증명하지 않았습니다.
 
 ### 실행 흐름

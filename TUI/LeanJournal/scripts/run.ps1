@@ -33,25 +33,29 @@ function Invoke-Step {
 
 Push-Location $ProjectRoot
 try {
-    Invoke-Step -Label '[1/5] Formatting code...' -Command {
+    Invoke-Step -Label '[1/6] Formatting code...' -Command {
         lake exe lean-fmt format
     }
 
-    Invoke-Step -Label '[2/5] Linting code...' -Command {
+    Invoke-Step -Label '[2/6] Linting code...' -Command {
         lake exe lean-fmt check --fix
         if ($LASTEXITCODE -ne 0) { return }
         lake lint
     }
 
-    Invoke-Step -Label '[3/5] Building project...' -Command {
+    Invoke-Step -Label '[3/6] Building project...' -Command {
         lake build
     }
 
-    Invoke-Step -Label '[4/5] Running tests...' -Command {
+    Invoke-Step -Label '[4/6] Running tests...' -Command {
         lake test
     }
 
-    Invoke-Step -Label '[5/5] Running application...' -Command {
+    Invoke-Step -Label '[5/6] Checking coverage of the pure layers...' -Command {
+        lake exe coverage
+    }
+
+    Invoke-Step -Label '[6/6] Running application...' -Command {
         if ($AppArgs.Count -gt 0) {
             lake exe leanjournal @AppArgs
         } else {

@@ -69,7 +69,26 @@ private def mirrorSuite : List (IO Bool) :=
     assertEq "a file only the backup has is left alone"
       (Mirror.plan [] [("pages/Gone.org", "* kept\n")]) []]
 
+private def fileNameSuite : List (IO Bool) :=
+  let named (stemBytes : Nat) : String := "".pushn 'a' stemBytes ++ ".org"
+  [assertEq "GraphPath.isSafeFile takes page files"
+      (["a.org", "한글.org", "2026_12_03.org", "console.org"].map GraphPath.isSafeFile)
+      [true, true, true, true],
+    assertEq "GraphPath.isSafeFile wants a stem and the extension"
+      ([".org", "a.md", "a", ""].map GraphPath.isSafeFile) [false, false, false, false],
+    assertEq "GraphPath.isSafeFile turns Windows device names away, in any case"
+      (["CON.org", "nul.org", "Com1.org", "lpt9.txt.org"].map GraphPath.isSafeFile)
+      [false, false, false, false],
+    assertEq "GraphPath.isSafeFile turns unsafe characters away"
+      (["a:b.org", "a\\b.org", "a\x00.org", "a\nb.org", "a\x7f.org", "a\u0085.org"].map
+        GraphPath.isSafeFile)
+      (List.replicate 6 false),
+    assertEq "GraphPath.isSafeFile stops at 255 bytes"
+      (GraphPath.isSafeFile (named 251), GraphPath.isSafeFile (named 252)) (true, false),
+    assertEq "Mirror.failure names the file and the error"
+      (Mirror.failure "pages/a.org" "disk full") "pages/a.org: disk full"]
+
 def suite : List (IO Bool) :=
-  pathSuite ++ settingsSuite ++ mirrorSuite
+  pathSuite ++ settingsSuite ++ mirrorSuite ++ fileNameSuite
 
 end Tests.PersistenceSpec

@@ -58,7 +58,7 @@ private def stripAnsi (s : String) : String :=
         out := c :: out
     return String.ofList out.reverse
 
-def suite : List (IO Bool) :=
+private def codecSuite : List (IO Bool) :=
   let frame := View.frame (sess (start .helix 40 120))
   let styled : Span := { text := "hi", style := { fg := some .cyan, bold := true } }
   let snapshot := Ansi.plain (View.frame (sess (start .helix)))
@@ -131,5 +131,67 @@ def suite : List (IO Bool) :=
       (Ansi.refresh #["a", "b", "c"] #["a", "x", "c"]) (Ansi.moveTo 2 1 ++ "x" ++ Ansi.moveTo 1 1),
     assertEq "Ansi.refresh erases rows the frame no longer has" (Ansi.refresh #["a", "b"] #["a"])
       (Ansi.moveTo 2 1 ++ Ansi.clearToEndOfLine ++ Ansi.moveTo 1 1)]
+
+private def colors : List Color :=
+  [.black, .red, .green, .yellow, .blue, .magenta, .cyan, .white, .brightBlack, .brightBlue,
+    .brightWhite]
+
+private def bytes (codes : List Nat) : List UInt8 :=
+  codes.map (·.toUInt8)
+
+private def unitSuite : List (IO Bool) :=
+  [assertEq "Ansi.fgCode: the SGR foreground codes" (colors.map Ansi.fgCode)
+      ["30", "31", "32", "33", "34", "35", "36", "37", "90", "94", "97"],
+    assertTrue "Ansi.bgCode is the foreground code plus ten"
+      (colors.all fun color =>
+        (Ansi.bgCode color).toNat? == (Ansi.fgCode color).toNat?.map (· + 10)),
+    assertEq "Ansi.encodeLine styles only the spans that ask for it"
+      (Ansi.encodeLine
+        [{ text := "a" }, { text := "hi", style := { fg := some .cyan, bold := true } }])
+      "a\x1b[1m\x1b[36mhi\x1b[0m",
+    assertEq "Ansi.encodeLine of an empty line" (Ansi.encodeLine []) "",
+    assertTrue "Ansi.encodeLine lets no escape character through from the text"
+      !((Ansi.encodeLine [{ text := "a\x1b[2Jb" }, { text := "c\u009bd" }]).any fun c =>
+          c == '\x1b' || c == '\u009b'),
+    assertEq "decodeCsiByte reads arrows, Home, End and Shift+Tab"
+      ((bytes [65, 66, 67, 68, 70, 72, 90]).map decodeCsiByte)
+      [.up, .down, .right, .left, .endKey, .home, .backTab],
+    assertEq "decodeCsiByte of another final byte" (decodeCsiByte 80) .unknown,
+    assertEq "decodeCsiTilde reads the numbered keys"
+      ((bytes [49, 55, 51, 52, 56, 53, 54]).map decodeCsiTilde)
+      [.home, .home, .delete, .endKey, .endKey, .pageUp, .pageDown],
+    assertEq "decodeCsiTilde of another number" (decodeCsiTilde 50) .unknown,
+    assertEq "decodeCsiSeq reads a single final byte" (decodeCsiSeq (bytes [65])) .up,
+    assertEq "decodeCsiSeq reads a tilde sequence" (decodeCsiSeq (bytes [51, 126])) .delete,
+    assertEq "decodeCsiSeq reads Alt with an arrow"
+      ([65, 66, 67, 68].map fun final => decodeCsiSeq (bytes [49, 59, 51, final]))
+      [.altUp, .altDown, .alt 'f', .alt 'b'],
+    assertEq "decodeCsiSeq reads Ctrl with Right and Left as word moves"
+      ([67, 68].map fun final => decodeCsiSeq (bytes [49, 59, 53, final])) [.alt 'f', .alt 'b'],
+    assertEq "decodeCsiSeq of something else"
+      ([[], [49, 59, 50, 65], [49, 59, 53, 65], [65, 66]].map fun seq => decodeCsiSeq (bytes seq))
+      [.unknown, .unknown, .unknown, .unknown],
+    assertEq "decodeSs3Byte reads the keys of application mode"
+      ((bytes [65, 72, 70, 80]).map decodeSs3Byte) [.up, .home, .endKey, .unknown],
+    assertEq "decodeAltByte: Alt with Backspace, either code" ((bytes [127, 8]).map decodeAltByte)
+      [.altBackspace, .altBackspace],
+    assertEq "decodeAltByte: Alt with a printable character"
+      ((bytes [32, 120, 126]).map decodeAltByte) [.alt ' ', .alt 'x', .alt '~'],
+    assertEq "decodeAltByte: ESC ESC and what is not a key" ((bytes [27, 1, 200]).map decodeAltByte)
+      [.esc, .unknown, .unknown],
+    assertEq "decodeSingleByte: the keys with a name"
+      ((bytes [13, 10, 9, 127, 27]).map decodeSingleByte) [.enter, .enter, .tab, .backspace, .esc],
+    assertEq "decodeSingleByte: control characters" ((bytes [0, 1, 8, 26, 31]).map decodeSingleByte)
+      [.ctrl ' ', .ctrl 'a', .ctrl 'h', .ctrl 'z', .ctrl '/'],
+    assertEq "decodeSingleByte: printable ASCII" ((bytes [32, 65, 126]).map decodeSingleByte)
+      [.char ' ', .char 'A', .char '~'],
+    assertEq "decodeSingleByte: what is not a key on its own"
+      ((bytes [28, 30, 128, 255]).map decodeSingleByte) [.unknown, .unknown, .unknown, .unknown],
+    assertEq "isCsiFinal: the bytes 0x40 to 0x7E end a sequence"
+      ((bytes [0x3F, 0x40, 65, 126, 127, 59, 49]).map isCsiFinal)
+      [false, true, true, true, false, false, false]]
+
+def suite : List (IO Bool) :=
+  codecSuite ++ unitSuite
 
 end Tests.TerminalSpec

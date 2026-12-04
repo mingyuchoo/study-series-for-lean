@@ -11,18 +11,21 @@ fi
 
 cd "${PROJECT_ROOT}"
 
-echo "==> [1/5] Formatting code..."
+echo "==> [1/6] Formatting code..."
 lake exe lean-fmt format
 
-echo "==> [2/5] Linting code..."
+echo "==> [2/6] Linting code..."
 lake exe lean-fmt check --fix
 lake lint
 
-echo "==> [3/5] Building project..."
+echo "==> [3/6] Building project..."
 lake build
 
-echo "==> [4/5] Running tests..."
+echo "==> [4/6] Running tests..."
 lake test
 
-echo "==> [5/5] Running application..."
+echo "==> [5/6] Checking coverage of the pure layers..."
+lake exe coverage
+
+echo "==> [6/6] Running application..."
 lake exe leanjournal "$@"
