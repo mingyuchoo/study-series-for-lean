@@ -6,7 +6,7 @@ what is in which directory. Facts only; what follows from them is decided by the
 
 namespace JournalInfrastructure.Probe
 
-open JournalPersistence
+open JournalDomain
 
 /-- The value of an environment variable, if it is set. -/
 def environment (name : String) : IO (Option String) :=
@@ -28,7 +28,7 @@ def entryNames (dir : System.FilePath) : IO (List String) := do
 
 /-- Whether `root` already holds a graph: a page file under `journals/` or `pages/`. -/
 def holdsGraph (root : System.FilePath) : IO Bool :=
-  Folder.all.anyM fun folder => return (← entryNames (root / folder.name)).any GraphPath.isPageFile
+  Folder.all.anyM fun folder => return (← entryNames (root / folder.name)).any PageFile.hasExtension
 
 /-- The directory's own name, with links resolved; the path as given when that fails. -/
 def directoryName (root : System.FilePath) : IO String := do

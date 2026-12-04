@@ -53,7 +53,7 @@ def backlinks (library : Library) (target : PageId) : Results :=
     | .named tname =>
       let trimmed := tname.trimAscii.toString
       if
-          !trimmed.isEmpty && !Text.containsByte trimmed 10 && (Date.ofTitle? tname).isNone &&
+          !trimmed.isEmpty && !trimmed.contains '\n' && (Date.ofTitle? tname).isNone &&
             (Date.ofIso? tname).isNone then
         some trimmed.toLower
       else none
@@ -86,7 +86,7 @@ private def blockMatchesSingleLine (block : Block) (lowerQuery : String) : Bool 
 /-- Pages whose title, and blocks whose text, contain `query` (ignoring ASCII case). -/
 def search (library : Library) (query : String) : Results :=
   let lowerQuery := query.toLower
-  let hasNewline := Text.containsByte lowerQuery 10
+  let hasNewline := lowerQuery.contains '\n'
   Id.run do
     let mut pageHits : Array Hit := #[]
     let mut blockHits : Array Hit := #[]

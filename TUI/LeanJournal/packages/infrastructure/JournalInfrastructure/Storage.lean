@@ -7,7 +7,7 @@ this module only reads and writes. -/
 
 namespace JournalInfrastructure.Storage
 
-open JournalApplication JournalPersistence
+open JournalApplication JournalDomain JournalPersistence
 
 /-- Maximum `.org` file size read from disk (16 MiB), preventing memory exhaustion on
 oversized or malicious files in a shared graph. -/
@@ -25,16 +25,11 @@ private def symlinkMetadata? (path : System.FilePath) : IO (Option IO.FS.Metadat
   catch _ =>
     return none
 
-/-- Format one byte as two lowercase hexadecimal digits. -/
-private def hexByte (b : UInt8) : String :=
-  let digit (n : Nat) : Char := if n < 10 then Char.ofNat (48 + n) else Char.ofNat (87 + n)
-  String.ofList [digit (b.toNat / 16), digit (b.toNat % 16)]
-
 /-- Unpredictable 64-bit hexadecimal suffix for temporary files. -/
 private def tempNonce : IO String := do
   try
     let bytes ← IO.getRandomBytes 8
-    return bytes.foldl (fun acc b => acc ++ hexByte b) ""
+    return bytes.foldl (fun acc b => acc ++ Text.hex 2 b.toNat) ""
   catch _ =>
     return toString (← IO.monoNanosNow)
 

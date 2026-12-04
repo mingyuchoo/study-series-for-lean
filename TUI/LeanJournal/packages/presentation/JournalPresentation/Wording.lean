@@ -16,7 +16,7 @@ def emptyBlock : Language → String
 
 /-- What a block reference is shown as, given the text of the block it refers to. -/
 def refText (language : Language) (text : String) : String :=
-  if (Text.trim text).isEmpty then emptyBlock language else text
+  if text.trimAscii.isEmpty then emptyBlock language else text
 
 /-- The outcome of an outline edit, in words. -/
 def report : Language → Report → String
@@ -39,7 +39,7 @@ def notice : Language → Keymap → Notice → String
   | .korean => Korean.notice
 
 /-- The topics of a keymap's key reference. Every language has the same number of rows
-for a keymap (`Keymap.helpRows`). -/
+for a keymap, so that the help overlay scrolls alike in each. -/
 def helpSections : Language → Keymap → List HelpSection
   | .english => English.helpSections
   | .korean => Korean.helpSections

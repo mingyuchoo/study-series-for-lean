@@ -9,7 +9,7 @@ open JournalApplication JournalDomain
 /-- Compile-time proof: the initial session satisfies the cursor invariant for any graph. -/
 example (files : List (String × String)) :
     (Session.initial { rows := 24, cols := 80 } .helix today files "g").Valid :=
-  Session.initial_valid _ _ _ _ _ _
+  Session.initial_valid _ _ _ _ _ _ _
 
 /-- Compile-time proof: every event preserves the cursor invariant. -/
 example (state : AppState) (event : Event) : (step state event).Valid :=
@@ -397,7 +397,8 @@ private def machineSuite : List (IO Bool) :=
     assertEq "k does not scroll help above the top" (sess (press hxHelp [.char 'k'])).helpScroll?
       (some 0),
     assertEq "G scrolls help to its last row and no further"
-      (sess (press hxHelp [.char 'G', .char 'j'])).helpScroll? (some (Keymap.helix.helpRows - 17)),
+      (sess (press hxHelp [.char 'G', .char 'j'])).helpScroll?
+      (some (JournalPresentation.View.helpExtent.rows .helix - 17)),
     assertEq "g scrolls help back to the top"
       (sess (press hxHelp [.char 'G', .char 'g'])).helpScroll? (some 0),
     assertEq "Tab inside help starts the other reference at the top"

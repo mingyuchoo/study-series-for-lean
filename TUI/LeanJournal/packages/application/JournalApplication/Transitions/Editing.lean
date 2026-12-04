@@ -68,7 +68,7 @@ def nudge (s : Session) : Nudge → Session
 outline (undoable back to `origin`); `followup` says whether typing goes on in a new block. -/
 def finishBlock (s : Session) (origin : Board) (edit : BlockEdit) (draft : String)
     (followup : Followup) : Session :=
-  let text := Text.trim draft
+  let text := draft.trimAscii.toString
   if edit == .fresh && text.isEmpty then
     ({ s with board := origin } : Session).browse.say .editDiscarded
   else

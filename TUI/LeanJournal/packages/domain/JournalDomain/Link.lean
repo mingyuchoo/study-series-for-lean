@@ -28,7 +28,7 @@ private def targetOf (content : List Char) : String :=
 
 /-- Targets that point outside the graph rather than at a page. -/
 private def isExternal (target : String) : Bool :=
-  Text.isInfix target "://" || target.startsWith "file:" || target.startsWith "id:" ||
+  target.contains "://" || target.startsWith "file:" || target.startsWith "id:" ||
     target.startsWith "mailto:" ||
     target.startsWith "attachment:"
 
@@ -50,7 +50,7 @@ private def scan (fuel : Nat) (chars : List Char) (boundary : Bool) (hasClose : 
     else
       match splitLink rest [] with
       | some (content, after) =>
-        let target := Text.trim (targetOf content)
+        let target := (targetOf content).trimAscii.toString
         if target.isEmpty || isExternal target then
           scan fuel rest false true ('[' :: '[' :: pending) out
         else

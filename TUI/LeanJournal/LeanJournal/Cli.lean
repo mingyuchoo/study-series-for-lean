@@ -220,11 +220,56 @@ def usageText : String :=
       "The language and theme chosen inside the application (lang, theme) are kept in",
       "config.toml in <OneDrive>/Documents/.lean-journal and in ~/.lean-journal."]
 
-private def unknownLanguage (val : String) : String :=
-  s!"Unknown language '{val}'. Expected 'en' or 'ko'."
+/-- The options that take a value, as `--name value` or `--name=value`. -/
+private inductive Valued where
+  | keymap
+  | graph
+  | language
+  | theme
 
-private def unknownTheme (val : String) : String :=
-  s!"Unknown theme '{val}'. Expected 'system', 'light' or 'dark'."
+namespace Valued
+
+private def all : List Valued :=
+  [.keymap, .graph, .language, .theme]
+
+private def flag : Valued → String
+  | .keymap => "--keymap"
+  | .graph => "--graph"
+  | .language => "--lang"
+  | .theme => "--theme"
+
+/-- What the option is a choice of, and what may be chosen (a directory is not a choice). -/
+private def choice : Valued → Option (String × String)
+  | .keymap => some ("keymap", "'helix' or 'emacs'")
+  | .language => some ("language", "'en' or 'ko'")
+  | .theme => some ("theme", "'system', 'light' or 'dark'")
+  | .graph => none
+
+private def missing (option : Valued) : String :=
+  match option.choice with
+  | some (_, expected) => s!"Missing value after '{option.flag}'. Expected {expected}."
+  | none => s!"Missing directory after '{option.flag}'."
+
+/-- Take `value` for the option; a value that is not one of the choices is an error. -/
+private def apply (option : Valued) (value : String) (opts : Options) : Except String Options :=
+  let chosen : Option Options :=
+    match option with
+    | .keymap => (Keymap.parse? value).map fun keymap => { opts with keymap }
+    | .language => (Language.parse? value).map fun language => { opts with language }
+    | .theme => (Theme.parse? value).map fun theme => { opts with theme }
+    | .graph => some { opts with graph := some value }
+  match chosen, option.choice with
+  | some opts, _ => .ok opts
+  | none, some (kind, expected) => .error s!"Unknown {kind} '{value}'. Expected {expected}."
+  | none, none => .error (option.missing)
+
+/-- Read `arg` as `--name=value`. -/
+private def assigned? (arg : String) : Option (Valued × String) :=
+  all.findSome? fun option =>
+    let lead := option.flag ++ "="
+    if arg.startsWith lead then some (option, String.ofList (arg.toList.drop lead.length)) else none
+
+end Valued
 
 def parseArgs (args : List String) : Except String Options :=
   go args {}
@@ -235,47 +280,23 @@ where go : List String → Options → Except String Options
     | "--help" :: rest, opts => go rest { opts with mode := .help }
     | "--helix" :: rest, opts => go rest { opts with keymap := .helix }
     | "--emacs" :: rest, opts => go rest { opts with keymap := .emacs }
-    | "--keymap" :: val :: rest, opts =>
-      match Keymap.parse? val with
-      | some km => go rest { opts with keymap := km }
-      | none => .error s!"Unknown keymap '{val}'. Expected 'helix' or 'emacs'."
-    | "--lang" :: val :: rest, opts =>
-      match Language.parse? val with
-      | some language => go rest { opts with language := some language }
-      | none => .error (unknownLanguage val)
-    | "--theme" :: val :: rest, opts =>
-      match Theme.parse? val with
-      | some theme => go rest { opts with theme := some theme }
-      | none => .error (unknownTheme val)
-    | "--graph" :: val :: rest, opts => go rest { opts with graph := some val }
-    | ["--lang"], _ => .error "Missing value after '--lang'. Expected 'en' or 'ko'."
-    | ["--theme"], _ =>
-      .error "Missing value after '--theme'. Expected 'system', 'light' or 'dark'."
-    | ["--graph"], _ => .error "Missing directory after '--graph'."
-    | ["--keymap"], _ => .error "Missing value after '--keymap'. Expected 'helix' or 'emacs'."
     | arg :: rest, opts =>
-      if arg.startsWith "--keymap=" then
-        let val := String.ofList (arg.toList.drop 9)
-        match Keymap.parse? val with
-        | some km => go rest { opts with keymap := km }
-        | none => .error s!"Unknown keymap '{val}'. Expected 'helix' or 'emacs'."
-      else
-        if arg.startsWith "--graph=" then
-          go rest { opts with graph := some (String.ofList (arg.toList.drop 8)) }
-        else
-          if arg.startsWith "--lang=" then
-            let val := String.ofList (arg.toList.drop 7)
-            match Language.parse? val with
-            | some language => go rest { opts with language := some language }
-            | none => .error (unknownLanguage val)
-          else
-            if arg.startsWith "--theme=" then
-              let val := String.ofList (arg.toList.drop 8)
-              match Theme.parse? val with
-              | some theme => go rest { opts with theme := some theme }
-              | none => .error (unknownTheme val)
-            else
-              if arg.startsWith "-" then .error s!"Unknown option '{arg}'. Use --help for usage."
-              else go rest { opts with graph := some arg }
+      match Valued.all.find? (·.flag == arg) with
+      | some option =>
+        match rest with
+        | value :: rest =>
+          match option.apply value opts with
+          | .ok opts => go rest opts
+          | .error message => .error message
+        | [] => .error option.missing
+      | none =>
+        match Valued.assigned? arg with
+        | some (option, value) =>
+          match option.apply value opts with
+          | .ok opts => go rest opts
+          | .error message => .error message
+        | none =>
+          if arg.startsWith "-" then .error s!"Unknown option '{arg}'. Use --help for usage."
+          else go rest { opts with graph := some arg }
 
 end LeanJournal.Cli

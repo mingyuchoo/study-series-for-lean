@@ -1,4 +1,5 @@
 import JournalDomain.Date
+import JournalDomain.Layout
 
 namespace JournalDomain
 
@@ -38,24 +39,26 @@ def isJournal : PageId → Bool
 def ofTitle (raw : String) : PageId :=
   match (Date.ofTitle? raw).orElse fun _ => Date.ofIso? raw with
   | some date => .journal date
-  | none => .named (Text.trim raw)
+  | none => .named raw.trimAscii.toString
+
+/-- Namespaced page names (`a/b`) are kept in one file: the `/` is written as this. -/
+private def namespaceMark : String :=
+  "___"
 
 /-- Path of the page's file inside the graph directory (Logseq layout). -/
 def path : PageId → String
-  | .journal date => s!"journals/{date.fileStem}.org"
-  | .named name => s!"pages/{name.replace "/" "___"}.org"
-
-private def stem? (file : String) : Option String :=
-  if file.endsWith ".org" && file.utf8ByteSize > 4 then
-    some (String.Pos.Raw.extract file ⟨0⟩ ⟨file.utf8ByteSize - 4⟩)
-  else none
+  | .journal date => PageFile.path .journals (PageFile.ofStem date.fileStem)
+  | .named name => PageFile.path .pages (PageFile.ofStem (name.replace "/" namespaceMark))
 
 /-- The page stored at a graph-relative path, if the path follows the Logseq layout. -/
-def ofPath? (path : String) : Option PageId :=
-  match path.splitOn "/" with
-  | ["journals", file] => (stem? file).bind fun stem => (Date.ofFileStem? stem).map .journal
-  | ["pages", file] => (stem? file).map fun stem => .named (stem.replace "___" "/")
-  | _ => none
+def ofPath? (path : String) : Option PageId := do
+  let (folder, file) ← PageFile.split? path
+  let stem ← PageFile.stem? file
+  match folder with
+  | .journals =>
+    (Date.ofFileStem? stem).map .journal
+  | .pages =>
+    some (.named (stem.replace namespaceMark "/"))
 
 end PageId
 

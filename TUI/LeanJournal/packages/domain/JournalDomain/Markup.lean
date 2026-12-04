@@ -444,23 +444,12 @@ private def plainLine (indent : Nat) (text : String) : BodyLine × Region :=
                 | none => ({ role := .text, spans := lead ++ inline text }, .none)
               else ({ role := .text, spans := lead ++ inline text }, .none)
 
-private def dropChars (s : String) (n : Nat) : String :=
-  if n == 0 then s
-  else
-    Id.run do
-      let mut pos : String.Pos.Raw := ⟨0⟩
-      let mut rem := n
-      while rem > 0 && !pos.atEnd s do
-        pos := pos.next s
-        rem := rem - 1
-      return String.Pos.Raw.extract s pos ⟨s.utf8ByteSize⟩
-
 private def classify : List String → Nat → Region → List BodyLine
   | [], _, _ => []
   | line :: rest, base, region =>
     let lineIndent := indentOf line
     let indent := lineIndent - base
-    let text := Text.trim line
+    let text := line.trimAscii.toString
     match region with
     | .none =>
       let (out, next) := plainLine indent text
@@ -470,7 +459,7 @@ private def classify : List String → Nat → Region → List BodyLine
         { role := .aux, spans := spaces indent ++ [{ text, tone := .aux }] } ::
           classify rest base .none
       else
-        let kept := dropChars line (min base lineIndent)
+        let kept := (line.drop (min base lineIndent)).toString
         { role := .code, spans := [{ text := kept, tone := .code }] } :: classify rest base .code
     | .quote =>
       if lowerPrefix text "#+end_" then
@@ -483,7 +472,7 @@ private def classify : List String → Nat → Region → List BodyLine
 /-- Read the body lines of a block. Indentation shared by every line is dropped; what
 remains (nested lists, code) is kept. -/
 def body (lines : List String) : List BodyLine :=
-  let indents := (lines.filter fun line => !(Text.trim line).isEmpty).map indentOf
+  let indents := (lines.filter fun line => !line.trimAscii.isEmpty).map indentOf
   let base := indents.foldl min (indents.headD 0)
   classify lines base .none
 

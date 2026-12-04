@@ -315,7 +315,7 @@ lake lint                       # 린트
 ```
 
 - 테스트는 [Tests/](Tests)에 계층별로 있습니다: `DomainSpec`, `ApplicationSpec`, `PresentationSpec`, `TerminalSpec`, `PersistenceSpec`, `CliSpec`, `InfrastructureSpec`(임시 디렉터리에 실제로 읽고 쓰는 유일한 스펙). 전이 함수와 뷰가 순수 함수이므로 키 입력부터 화면 줄까지 IO 없이 검사합니다.
-- 도움말에 줄을 더하거나 빼면 `Keymap.helpRows`([Machine/Keymap.lean](packages/application/JournalApplication/Machine/Keymap.lean))도 맞춰야 합니다. 어긋나면 `PresentationSpec`이 실패합니다.
+- 도움말 줄 수는 표현 계층이 글에서 세어(`View.helpExtent`) 세션에 알려 주므로, 도움말에 줄을 더하거나 빼도 따로 맞출 숫자가 없습니다. 언어마다 줄 수가 같아야 한다는 것만 `PresentationSpec`이 확인합니다.
 - CI 워크플로([.github/workflows/lean_action_ci.yml](.github/workflows/lean_action_ci.yml))는 `leanprover/lean-action`으로 빌드·테스트·린트를 돌립니다.
 
 ## 릴리스
@@ -357,11 +357,11 @@ LeanJournal/                      워크스페이스 루트 = 컴포지션 루�
 
 | 패키지 | 순수성 | 역할 |
 | :--- | :--- | :--- |
-| `JournalDomain` | 순수 | 값 객체 `Date`, 엔티티 `Block`/`Marker`, 애그리거트 `Page`(아웃라인 연산), `Org`(파서·직렬화기), `Link`(페이지·블록 참조 추출), `Uuid`(블록 id), `PageId`(페이지 ↔ 파일 경로) |
+| `JournalDomain` | 순수 | 값 객체 `Date`, 엔티티 `Block`/`Marker`, 애그리거트 `Page`(아웃라인 연산), `Org`(파서·직렬화기), `Link`(페이지·블록 참조 추출), `Uuid`(블록 id), `PageId`(페이지 ↔ 파일 경로), `Folder`·`PageFile`(그래프 디렉터리 레이아웃: 폴더 이름과 `.org` 확장자를 아는 유일한 곳) |
 | `JournalApplication` | 순수 | 유스케이스. DCI의 Data·Role·Context, ADT 상태 머신과 전이 함수 `step`, 이펙트 요청(`Effect`), 장치별로 나눈 포트(`Console`·`Oracle`·`Vault`·`Settings`를 묶은 `Ports m`), 포트 위에서 도는 루프 `Program`, 사용자 설정 `Preferences`(언어·테마; 파일에 어떻게 적는지는 모릅니다) |
 | `JournalPresentation` | 순수 | 뷰. `Session → Frame` (장치 독립적인 스타일 있는 줄 목록), 전각 문자 폭 계산, UI 문구(`Wording`: `Notice`·`Report` → 글, 언어별 모듈 `Wording.English`·`Wording.Korean`), 테마(`Theming`: 뷰의 색 → 테마의 색) |
 | `JournalTerminal` | 순수 | 터미널 와이어 프로토콜. 바이트 → `Key` 디코더(상태 머신 `KeyDecoder.step`, UTF-8 포함), `Frame → ANSI` 인코더 |
-| `JournalPersistence` | 순수 | 저장소 와이어 프로토콜. `GraphPath`(그래프의 파일을 가리키는 경로인지 검사해서 만든 값; `Folder`는 `journals | pages`), `SettingsFile`(`Preferences` ↔ `config.toml` 글), `Mirror.plan`(백업에 아직 없는 파일 목록) |
+| `JournalPersistence` | 순수 | 저장소 와이어 프로토콜. `GraphPath`(파일 시스템에 넘겨도 안전한 경로인지 검사해서 만든 값; 레이아웃은 도메인의 `PageFile`을 씁니다), `SettingsFile`(`Preferences` ↔ `config.toml` 글), `Mirror.plan`(백업에 아직 없는 파일 목록) |
 | `JournalInfrastructure` | 부수효과 | 포트마다 어댑터 하나: `Terminal`(`Console IO`, `native/tty.c` termios FFI인 `Tty` 위에서), `Host`(`Oracle IO`, `native/clock.c` 날짜 FFI와 난수), `Storage`(`Vault IO`, 그래프 디렉터리 읽기·쓰기), `Config`(`Settings IO`, `config.toml` 읽기·쓰기), 그리고 시작할 때 기기를 살피는 `Probe`(환경 변수, 디렉터리 존재 여부). 어댑터끼리는 서로 모르고 `Main`이 `Ports IO`로 묶습니다. 어느 경로에 써도 되는지, 설정 파일의 글이 무엇인지, 백업에 무엇을 복사할지는 `JournalPersistence`가, OneDrive 폴더가 어느 것인지는 `Cli`가 정하고, 어댑터는 읽고 쓰기만 합니다 |
 
 ### 설계 원칙과 코드 대응
@@ -418,7 +418,7 @@ LeanJournal/                      워크스페이스 루트 = 컴포지션 루�
 
   `:wq`는 플래그가 아니라 `closing` 상태입니다. 남은 쓰기가 모두 성공하면 `halted`로, 하나라도 실패하면 `running`으로 돌아가고, 그동안의 키 입력은 무시합니다. 키 디코더는 `ESC [ 1 ; 3 A` 같은 여러 바이트짜리 키를 상태로 기억하므로, 셸(`Terminal.readSignal`)은 바이트를 하나씩 읽어 `step`에 넘기기만 합니다.
 
-  도움말의 스크롤 위치도 플래그나 세션 필드가 아니라 `help (scroll : Nat)` 상태의 값이라서, 도움말이 닫혀 있는데 스크롤 위치만 남는 일은 없습니다. 도움말의 글은 표현 계층(`View`)에 있고, 애플리케이션 계층은 스크롤이 멈출 줄 수(`Keymap.helpRows`)만 압니다.
+  도움말의 스크롤 위치도 플래그나 세션 필드가 아니라 `help (scroll : Nat)` 상태의 값이라서, 도움말이 닫혀 있는데 스크롤 위치만 남는 일은 없습니다. 도움말의 글은 표현 계층(`View`)에 있고, 애플리케이션 계층은 스크롤이 멈출 줄 수만 `Session.helpExtent`로 전달받습니다(뷰포트 크기를 전달받는 것과 같은 방식).
 
   블록 편집은 제자리에서 이루어지고, 편집을 시작할 때의 `Board`를 프롬프트가 들고 있다가 취소하면 되돌리고 저장하면 undo 지점으로 남깁니다. "저장하지 않은 변경"은 플래그가 아니라 `page != disk` 비교이므로, 변경을 모두 실행 취소하면 다시 깨끗한 상태가 됩니다.
 

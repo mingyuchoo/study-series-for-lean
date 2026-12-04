@@ -90,13 +90,17 @@ def monthWeeks (year month : Nat) : List (List (Option Date)) :=
       List.replicate 6 none
   (List.range ((lead + days + 6) / 7)).map fun week => (cells.drop (week * 7)).take 7
 
+/-- Year, month and day as zero-padded numbers joined by `separator`. -/
+private def numeric (separator : String) (d : Date) : String :=
+  separator.intercalate [Text.padNat 4 d.year, Text.padNat 2 d.month, Text.padNat 2 d.day]
+
 /-- `2026-12-03` -/
 def iso (d : Date) : String :=
-  s!"{Text.padNat 4 d.year}-{Text.padNat 2 d.month}-{Text.padNat 2 d.day}"
+  d.numeric "-"
 
 /-- `2026_12_03`: the stem of a Logseq journal file name. -/
 def fileStem (d : Date) : String :=
-  s!"{Text.padNat 4 d.year}_{Text.padNat 2 d.month}_{Text.padNat 2 d.day}"
+  d.numeric "_"
 
 /-- `Dec 3rd, 2026`: the Logseq journal page title. -/
 def title (d : Date) : String :=
@@ -124,7 +128,7 @@ def ofIso? (raw : String) : Option Date :=
   else ofParts? (trimmed.toString.splitOn "-")
 
 def ofFileStem? (raw : String) : Option Date :=
-  if raw.utf8ByteSize < 5 || !Text.containsByte raw 95 then none else ofParts? (raw.splitOn "_")
+  if raw.utf8ByteSize < 5 || !raw.contains '_' then none else ofParts? (raw.splitOn "_")
 
 /-- Parse a journal page title such as `Dec 3rd, 2026`. -/
 def ofTitle? (raw : String) : Option Date :=
@@ -142,7 +146,7 @@ def ofTitle? (raw : String) : Option Date :=
 /-- Read a date typed by the user: `today`, `tomorrow`, `yesterday`, `+N` days,
 an ISO date, or a journal title. -/
 def resolve? (today : Date) (raw : String) : Option Date :=
-  let text := (Text.trim raw).toLower
+  let text := raw.trimAscii.toString.toLower
   match text with
   | "today" | "" => some today
   | "tomorrow" => some today.next

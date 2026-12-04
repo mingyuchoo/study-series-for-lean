@@ -57,6 +57,8 @@ structure Session where
   seed : Nat := 0
   /-- The language and theme the user chose. -/
   preferences : Preferences := {}
+  /-- How long the help overlay is, as the presentation layer lays it out. -/
+  helpExtent : HelpExtent := {}
   deriving Repr, BEq
 
 /-- Top-level state machine: the application runs a session, is closing it down, or has
@@ -125,8 +127,8 @@ theorem normalize_valid (s : Session) : s.normalize.Valid :=
 
 /-- Open today's journal from the files of the graph. -/
 def initial (viewport : Viewport := {}) (keymap : Keymap := .helix) (today : Date := default)
-    (files : List (String × String) := []) (graph : String := "")
-    (preferences : Preferences := {}) : Session :=
+    (files : List (String × String) := []) (graph : String := "") (preferences : Preferences := {})
+    (helpExtent : HelpExtent := {}) : Session :=
   let library := Library.ofFiles files
   let doc := library.get (.journal today)
   ({    today := today
@@ -137,11 +139,13 @@ def initial (viewport : Viewport := {}) (keymap : Keymap := .helix) (today : Dat
         dialogue := .browsing keymap
         notice := .welcome today
         viewport := viewport
-        preferences := preferences } : Session).normalize
+        preferences := preferences
+        helpExtent := helpExtent } : Session).normalize
 
 theorem initial_valid (viewport : Viewport) (keymap : Keymap) (today : Date)
-    (files : List (String × String)) (graph : String) (preferences : Preferences) :
-    (initial viewport keymap today files graph preferences).Valid :=
+    (files : List (String × String)) (graph : String) (preferences : Preferences)
+    (helpExtent : HelpExtent) :
+    (initial viewport keymap today files graph preferences helpExtent).Valid :=
   normalize_valid _
 
 /-! ### Small state updates -/
@@ -185,7 +189,7 @@ def halfPageStep (s : Session) : Nat :=
 
 /-- The furthest the help overlay scrolls: its last row then sits on the last body row. -/
 def helpScrollLimit (s : Session) : Nat :=
-  s.keymap.helpRows - s.browseSlots
+  s.helpExtent.rows s.keymap - s.browseSlots
 
 /-- How far the help overlay is scrolled, if it is open. An offset left beyond the limit
 (the terminal grew) reads as the limit. -/

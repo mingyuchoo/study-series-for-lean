@@ -239,12 +239,14 @@ private def viewSuite : List (IO Bool) :=
     assertTrue "view fills 120 cols in command mode" (allLinesHaveWidth linesCmd 120),
     assertEq "view fills 24 rows in help mode" linesHelp.size 24,
     assertTrue "view fills 80 cols in help mode" (allLinesHaveWidth linesHelp 80),
-    assertEq "Keymap.helpRows agrees with the Helix reference in every language"
+    assertEq "the Helix reference is as long in every language"
       (View.helpRowCount .english .helix, View.helpRowCount .korean .helix)
-      (Keymap.helix.helpRows, Keymap.helix.helpRows),
-    assertEq "Keymap.helpRows agrees with the Emacs reference in every language"
+      (View.helpExtent.helix, View.helpExtent.helix),
+    assertEq "the Emacs reference is as long in every language"
       (View.helpRowCount .english .emacs, View.helpRowCount .korean .emacs)
-      (Keymap.emacs.helpRows, Keymap.emacs.helpRows),
+      (View.helpExtent.emacs, View.helpExtent.emacs),
+    assertTrue "the references have rows to scroll"
+      (View.helpExtent.helix > 24 && View.helpExtent.emacs > 24),
     assertTrue "help opens at its first section, one binding per row"
       (showsText linesHelp "HELIX keymap" && showsText linesHelp "Move" &&
         showsText linesHelp "Next block" &&

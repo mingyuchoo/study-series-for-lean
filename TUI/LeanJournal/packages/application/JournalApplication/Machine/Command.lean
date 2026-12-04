@@ -63,10 +63,10 @@ private def optional (arg : String) : Option String :=
 case-insensitively) selects the command, the rest is its argument in original casing.
 Accepts Helix and Emacs spellings. -/
 def parse (input : String) : Command :=
-  let raw := Text.trim input
+  let raw := input.trimAscii.toString
   let chars := raw.toList
   let word := (String.ofList (chars.takeWhile (· != ' '))).toLower
-  let arg := Text.trim (String.ofList (chars.dropWhile (· != ' ')))
+  let arg := (String.ofList (chars.dropWhile (· != ' '))).trimAscii.toString
   match word with
   | "" => .cancel
   | "q" | "quit" | "exit" | "save-buffers-kill-terminal" => .quit

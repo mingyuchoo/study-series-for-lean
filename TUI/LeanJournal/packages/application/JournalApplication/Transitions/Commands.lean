@@ -111,7 +111,7 @@ def execute (s : Session) (command : Command) : AppState :=
   | .copyRef => base.copyRef
   | .blockRefs => base.showBlockRefs
   | .plan kind raw =>
-    if ["none", "clear", "off", "-"].contains (Text.trim raw).toLower then
+    if ["none", "clear", "off", "-"].contains raw.trimAscii.toString.toLower then
       base.curate (Curation.plan kind none)
     else
       match Date.resolve? s.today raw with

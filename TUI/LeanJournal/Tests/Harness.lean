@@ -45,11 +45,15 @@ def refFiles : List (String × String) :=
 
 /-- A fresh running application on today's journal of the reference graph. -/
 def startRefs (keymap : Keymap) : AppState :=
-  .running (Session.initial { rows := 24, cols := 80 } keymap today refFiles "test")
+  .running
+    (Session.initial { rows := 24, cols := 80 } keymap today refFiles "test" {}
+      JournalPresentation.View.helpExtent)
 
 /-- A fresh running application on today's journal of the sample graph. -/
 def start (keymap : Keymap) (rows : Nat := 24) (cols : Nat := 80) : AppState :=
-  .running (Session.initial { rows := rows, cols := cols } keymap today sampleFiles "test")
+  .running
+    (Session.initial { rows := rows, cols := cols } keymap today sampleFiles "test" {}
+      JournalPresentation.View.helpExtent)
 
 /-- Feed key presses through the pure transition function. -/
 def press (state : AppState) (keys : List Key) : AppState :=

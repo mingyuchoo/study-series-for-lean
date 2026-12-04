@@ -113,9 +113,13 @@ private def helpRowsFor : Language → Keymap → Array (List Span)
   | .korean, .helix => koreanHelixHelpRows
   | .korean, .emacs => koreanEmacsHelpRows
 
-/-- Rows of a keymap's reference; `Keymap.helpRows` has to agree with it in every language. -/
+/-- Rows of a keymap's reference; the same in every language. -/
 def helpRowCount (language : Language) (keymap : Keymap) : Nat :=
   (helpRowsFor language keymap).size
+
+/-- How long each keymap's reference is, for the session to scroll it by. -/
+def helpExtent : HelpExtent :=
+  { helix := helpRowCount .english .helix, emacs := helpRowCount .english .emacs }
 
 private def language (s : Session) : Language :=
   s.preferences.language
@@ -126,7 +130,7 @@ private def emptyHintFor (s : Session) : String :=
 private def helpBarFor (s : Session) : String :=
   let bar : Wording.Bar :=
     if let some scroll := s.helpScroll? then
-      let total := s.keymap.helpRows
+      let total := s.helpExtent.rows s.keymap
       let last := min total (scroll + s.browseSlots)
       .help (if s.helpScrollLimit == 0 then "" else s!" ({scroll + 1}-{last}/{total})")
     else

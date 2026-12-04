@@ -54,16 +54,17 @@ partial def loop (ports : Ports m) (state : AppState) (display : Display := .sta
 
 /-- The session the application starts with: today's journal of the graph on disk. -/
 def start (ports : Ports m) (keymap : Keymap := .helix) (graph : String := "")
-    (preferences : Preferences := {}) : m Session := do
+    (preferences : Preferences := {}) (helpExtent : HelpExtent := {}) : m Session := do
   let viewport ← ports.console.viewport
   let today ← ports.oracle.today
   let files ← ports.vault.readGraph
   let seed ← ports.oracle.entropy
-  return { Session.initial viewport keymap today files graph preferences with seed := seed }
+  return { Session.initial viewport keymap today files graph preferences helpExtent with
+      seed := seed }
 
 /-- Load the graph and run a session until it halts. -/
 def run (ports : Ports m) (keymap : Keymap := .helix) (graph : String := "")
-    (preferences : Preferences := {}) : m Unit := do
-  loop ports (.running (← start ports keymap graph preferences))
+    (preferences : Preferences := {}) (helpExtent : HelpExtent := {}) : m Unit := do
+  loop ports (.running (← start ports keymap graph preferences helpExtent))
 
 end JournalApplication.Program

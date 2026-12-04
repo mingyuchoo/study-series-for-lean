@@ -46,7 +46,9 @@ private def execute (opts : Cli.Options) : Cli.Launch → IO Unit
   | .preview setup epilogue => do
     let (ports, preferences, label) ← assemble setup (fun _ => pure ())
     -- One static frame of the starting session.
-    IO.println (Ansi.plain (View.frame (← Program.start ports setup.keymap label preferences)))
+    IO.println
+        (Ansi.plain
+          (View.frame (← Program.start ports setup.keymap label preferences View.helpExtent)))
     epilogue.forM IO.println
     printErrLines setup.hint.toList
   | .interactive setup => do
@@ -56,7 +58,7 @@ private def execute (opts : Cli.Options) : Cli.Launch → IO Unit
     -- Catch the backup up with what other devices synced since the last run.
     if let some dir := setup.backup then
       backupErrors.modify (· ++ (← Storage.mirror setup.root dir).toArray)
-    Tty.withRawTerminal (Program.run ports setup.keymap label preferences)
+    Tty.withRawTerminal (Program.run ports setup.keymap label preferences View.helpExtent)
     printErrLines setup.hint.toList
     if let some dir := setup.backup then
       printErrLines (Cli.backupReport dir (← backupErrors.get).toList)

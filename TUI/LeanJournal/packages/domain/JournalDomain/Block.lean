@@ -237,7 +237,7 @@ private def replan (kind : Planning) (stamp : String) : List String → Option (
     match Text.findSub chars (planningPrefix kind) with
     | some idx =>
       let after := ((chars.drop idx).dropWhile (· != '>')).drop 1
-      let updated := Text.trim (String.ofList (chars.take idx ++ stamp.toList ++ after))
+      let updated := (String.ofList (chars.take idx ++ stamp.toList ++ after)).trimAscii.toString
       some (if updated.isEmpty then rest else updated :: rest)
     | none => (replan kind stamp rest).map (line :: ·)
 
