@@ -48,7 +48,11 @@ def suite : List (IO Bool) :=
     assertEq "--emacs selects the Emacs keymap" (parsed ["--emacs"]).keymap .emacs,
     assertEq "--keymap=emacs selects the Emacs keymap" (parsed ["--keymap=emacs"]).keymap .emacs,
     assertEq "a positional argument names the graph" (parsed ["notes"]).graph (some "notes"),
-    assertTrue "--snapshot is recognised" (parsed ["--snapshot"]).snapshot,
+    assertEq "--snapshot is recognised" (parsed ["--snapshot"]).mode .snapshot,
+    assertEq "a request for help stands whatever follows it"
+      ((parsed ["-h"]).mode, (parsed ["--help", "--snapshot"]).mode,
+        (parsed ["--snapshot", "-h"]).mode)
+      (.help, .help, .help),
     assertTrue "an unknown option is rejected" (rejected ["--nope"]),
     assertTrue "--graph needs a directory" (rejected ["--graph"]),
     assertEq "--graph wins over the environment"
@@ -104,6 +108,39 @@ def suite : List (IO Bool) :=
     assertEq "no backup without a home directory" (Cli.backupRoot {} { oneDrive := some "/cloud" })
       none,
     assertEq "an explicitly named graph has no backup"
-      (Cli.backupRoot { graph := some "/cli" } synced) none]
+      (Cli.backupRoot { graph := some "/cli" } synced) none,
+    assertEq "OneDrive is looked for under $HOME, else %USERPROFILE%"
+      (Cli.oneDriveHome (some "/home/me") (some "C:\\Users\\me"),
+        Cli.oneDriveHome (some "") (some "C:\\Users\\me"), Cli.oneDriveHome none none)
+      (some "/home/me", some "C:\\Users\\me", none),
+    assertEq "the folder the Windows client names comes first"
+      (Cli.oneDriveCandidates ["", "D:\\OneDrive"] none []) [("D:\\OneDrive" : System.FilePath)],
+    assertEq "on macOS the personal account is preferred, then a plain ~/OneDrive"
+      (Cli.oneDriveCandidates [] (some "/home/me") ["iCloud", "OneDrive-Work", "OneDrive-Personal"])
+      [Cli.cloudStorage "/home/me" / "OneDrive-Personal",
+        ("/home/me" : System.FilePath) / "OneDrive"],
+    assertEq "without a personal account the first by name is taken"
+      (Cli.oneDriveCandidates [] (some "/home/me") ["OneDrive-Work", "OneDrive-Acme"])
+      [Cli.cloudStorage "/home/me" / "OneDrive-Acme", ("/home/me" : System.FilePath) / "OneDrive"],
+    assertEq "without a home directory nothing is looked for under it"
+      (Cli.oneDriveCandidates [] none ["OneDrive-Personal"]) [],
+    assertEq "on a terminal the application runs" (Cli.launch {} synced .terminal)
+      (.interactive (Cli.setup {} synced)),
+    assertEq "without a terminal one frame is shown, and why"
+      (Cli.launch { keymap := .emacs } synced .pipe)
+      (.preview (Cli.setup { keymap := .emacs } synced) (Cli.pipeEpilogue .emacs)),
+    assertEq "--snapshot shows one frame wherever it runs"
+      (Cli.launch { mode := .snapshot } synced .terminal,
+        Cli.launch { mode := .snapshot } synced .pipe)
+      (.preview (Cli.setup {} synced) [], .preview (Cli.setup {} synced) []),
+    assertEq "--help prints the usage text wherever it runs"
+      (Cli.launch { mode := .help } env .pipe) .usage,
+    assertEq "the setup gathers the graph, its backup, the settings and the hint"
+      (Cli.setup {} synced)
+      { keymap := .helix, root := cloudGraph, backup := some homeGraph
+        settingsRoots := [cloudGraph, homeGraph], hint := none },
+    assertEq "a whole backup is not mentioned" (Cli.backupReport homeGraph []) [],
+    assertEq "an incomplete backup names what it lacks"
+      ((Cli.backupReport homeGraph ["pages/A.org: denied"]).drop 1) ["  pages/A.org: denied"]]
 
 end Tests.CliSpec

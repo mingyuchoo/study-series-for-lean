@@ -6,10 +6,21 @@ structure Viewport where
   cols : Nat := 80
   deriving Repr, BEq, DecidableEq, Inhabited
 
-/-- Rows left for the outline once borders, summary, status and help bar (and the command
-prompt, when one is open at the bottom) are drawn. -/
-def Viewport.bodySlots (v : Viewport) (bottomPrompt : Bool) : Nat :=
-  let chromeRows := if bottomPrompt then 9 else 7
-  v.rows - min v.rows chromeRows
+/-- What is drawn below the outline. -/
+inductive Footer where
+  /-- The status line and the help bar. -/
+  | bar
+  /-- Those, and the command prompt open above them. -/
+  | prompt
+  deriving Repr, BEq, DecidableEq
+
+/-- Rows taken by borders, summary, status and help bar, and by the footer's prompt. -/
+def Footer.chromeRows : Footer → Nat
+  | .bar => 7
+  | .prompt => 9
+
+/-- Rows left for the outline once everything around it is drawn. -/
+def Viewport.bodySlots (v : Viewport) (footer : Footer) : Nat :=
+  v.rows - min v.rows footer.chromeRows
 
 end JournalApplication

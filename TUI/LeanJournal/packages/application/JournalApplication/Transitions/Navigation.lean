@@ -79,15 +79,18 @@ def journalStep (s : Session) (course : Date.Course) : Session :=
 
 /-- Turn the journal feed on (going to today's journal from a named page) or off. -/
 def toggleFeed (s : Session) : Session :=
-  if s.feed then ({ s with feed := false } : Session).say .feedOff
-  else
-    let fed : Session := { s with feed := true }
+  match s.journals with
+  | .feed => ({ s with journals := .single } : Session).say .feedOff
+  | .single =>
+    let fed : Session := { s with journals := .feed }
     (if s.current.isJournal then fed else fed.goToday).say .feedOn
 
 /-- Show or hide the month calendar. -/
 def toggleCalendar (s : Session) : Session :=
-  ({ s with calendar := !s.calendar } : Session).say
-    (if s.calendar then .calendarOff else .calendarOn)
+  ({ s with calendar := s.calendar.toggle } : Session).say
+    (match s.calendar with
+    | .shown => .calendarOff
+    | .hidden => .calendarOn)
 
 end Session
 

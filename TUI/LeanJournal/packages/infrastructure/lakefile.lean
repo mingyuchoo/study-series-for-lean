@@ -12,6 +12,8 @@ require JournalPresentation from ".." / "presentation"
 
 require JournalTerminal from ".." / "terminal"
 
+require JournalPersistence from ".." / "persistence"
+
 /-- Compile one C file from `native/` against the Lean headers. -/
 def nativeObject (pkg : Package) (name : String) : FetchM (Job FilePath) := do
   let oFile := pkg.buildDir / "native" / s!"{name}.o"

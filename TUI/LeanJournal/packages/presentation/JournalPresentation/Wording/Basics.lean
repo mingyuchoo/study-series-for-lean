@@ -1,3 +1,4 @@
+import JournalApplication.Machine.Arrangement
 import JournalApplication.Machine.Notice
 
 /-! What the wordings of all languages share: the shapes of the things they put into words. -/

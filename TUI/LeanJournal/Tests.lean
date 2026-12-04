@@ -2,6 +2,7 @@ import Tests.ApplicationSpec
 import Tests.CliSpec
 import Tests.DomainSpec
 import Tests.InfrastructureSpec
+import Tests.PersistenceSpec
 import Tests.PresentationSpec
 import Tests.TerminalSpec
 
@@ -10,6 +11,7 @@ def main : IO UInt32 := do
   let results ←
     (Tests.DomainSpec.suite ++ Tests.ApplicationSpec.suite ++ Tests.PresentationSpec.suite ++
             Tests.TerminalSpec.suite ++
+            Tests.PersistenceSpec.suite ++
             Tests.CliSpec.suite ++
             Tests.InfrastructureSpec.suite).mapM
         id

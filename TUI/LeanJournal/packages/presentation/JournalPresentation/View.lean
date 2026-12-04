@@ -464,7 +464,8 @@ private def calendarHeight : Nat :=
 terminal leaves room for it beside a usable outline. The height is judged without the
 command prompt, so that opening the prompt does not make the calendar come and go. -/
 private def showsCalendar (s : Session) (innerWidth : Nat) : Bool :=
-  s.calendar && !s.dialogue.isHelp && innerWidth ≥ 70 && s.viewport.bodySlots false ≥ calendarHeight
+  s.calendar == .shown && !s.dialogue.isHelp && innerWidth ≥ 70 &&
+    s.viewport.bodySlots .bar ≥ calendarHeight
 
 /-- The month of the day on the board (today's, on a named page). Days with a journal are
 bright and bold (yellow while unsaved), days without one are dim; today is underlined and
@@ -500,7 +501,7 @@ private def calendarRows (s : Session) : Array (List Span) :=
 
 private def summary (s : Session) : String :=
   let doc := s.library.get s.current
-  let name := Wording.heading (language s) s.feed s.current
+  let name := Wording.heading (language s) s.journals s.current
   let modified := if doc.dirty then " [+]" else ""
   let counts := Wording.counts (language s) doc.page.size doc.page.openCount s.library.dirtyCount
   s!" {name}{modified}  |  {counts}  |  {s.keymap.label} · {modeBadge s}"
@@ -541,7 +542,7 @@ private def layout (s : Session) : Array Line :=
     out := out.push (boxRow innerWidth (summary s) mutedStyle)
     -- Main body: the help overlay, a result list, or the visible part of the outline,
     -- with the calendar in a column of its own on the right when there is room
-    let slots := s.viewport.bodySlots command?.isSome
+    let slots := s.viewport.bodySlots (if command?.isSome then .prompt else .bar)
     let sideWidth := if showsCalendar s innerWidth then calendarWidth else 0
     let mainWidth := if sideWidth == 0 then innerWidth else innerWidth - sideWidth - 1
     out := out.push (splitSeparator mainWidth sideWidth "┬")

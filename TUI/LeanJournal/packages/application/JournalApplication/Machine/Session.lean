@@ -4,6 +4,7 @@ import JournalApplication.Contexts.Inquiry
 import JournalApplication.Contexts.Navigation
 import JournalApplication.Contexts.Publication
 import JournalApplication.Data.Viewport
+import JournalApplication.Machine.Arrangement
 import JournalApplication.Machine.Dialogue
 import JournalApplication.Machine.Key
 import JournalApplication.Machine.Notice
@@ -47,12 +48,11 @@ structure Session where
   viewport : Viewport := {}
   /-- Effects waiting to be performed by the imperative shell. -/
   outbox : List Effect := []
-  /-- Show journals as a feed: the days stacked newest first, the cursor crossing from one
-  day into the next. Only applies while a journal is on the board. On from the start, as
-  in Logseq. -/
-  feed : Bool := true
-  /-- Show a month calendar beside the outline, marking the days that have a journal. -/
-  calendar : Bool := true
+  /-- How journals are laid out; only applies while a journal is on the board. A feed from
+  the start, as in Logseq. -/
+  journals : JournalLayout := .feed
+  /-- The month calendar beside the outline, marking the days that have a journal. -/
+  calendar : CalendarPane := .shown
   /-- Entropy for new block ids; replaced each time one is made. -/
   seed : Nat := 0
   /-- The language and theme the user chose. -/
@@ -175,7 +175,7 @@ def selectAt (s : Session) (idx : Nat) : Session :=
 
 /-- Rows available to the outline while browsing. -/
 def browseSlots (s : Session) : Nat :=
-  s.viewport.bodySlots false
+  s.viewport.bodySlots .bar
 
 def pageStep (s : Session) : Nat :=
   max 1 s.browseSlots
@@ -200,8 +200,8 @@ def document (s : Session) : Document :=
 
 /-- The day on the board, while the journal feed is showing. -/
 def feedDate? (s : Session) : Option Date :=
-  match s.feed, s.current with
-  | true, .journal date => some date
+  match s.journals, s.current with
+  | .feed, .journal date => some date
   | _, _ => none
 
 /-- Days of the feed, newest first: journals with content, today and the day on the board. -/

@@ -336,9 +336,10 @@ private def feedSuite : List (IO Bool) :=
   let onPage := cmd feed "page Lean"
   let emCrossed := press em0 [.alt '>', .ctrl 'n']
   let emOff := press em0 [.ctrl 'c', .char 'f']
-  [assertTrue "the journal feed is on from the start" (sess feed).feed,
-    assertTrue "SPC j turns the feed off" !(sess off).feed,
-    assertTrue "SPC j again turns it back on" (sess (press off [.char ' ', .char 'j'])).feed,
+  [assertTrue "the journal feed is on from the start" ((sess feed).journals == .feed),
+    assertTrue "SPC j turns the feed off" ((sess off).journals == .single),
+    assertTrue "SPC j again turns it back on"
+      ((sess (press off [.char ' ', .char 'j'])).journals == .feed),
     assertEq "the feed lists journals newest first" (sess feed).feedDays
       [⟨2026, 12, 3⟩, ⟨2026, 12, 2⟩],
     assertEq "the feed includes an empty day while it is on the board" (sess emptyDay).feedDays
@@ -359,14 +360,16 @@ private def feedSuite : List (IO Bool) :=
     assertEq "turning the feed on from a page goes to today" (pageTitle fromPage) "Dec 3rd, 2026",
     assertTrue "a named page is not part of the feed" (sess onPage).feedDate?.isNone,
     assertEq "Emacs C-n crosses days" (pageTitle emCrossed) "Dec 2nd, 2026",
-    assertTrue "Emacs C-c f turns the feed off" !(sess emOff).feed,
+    assertTrue "Emacs C-c f turns the feed off" ((sess emOff).journals == .single),
     assertEq "Command.parse feed" (Command.parse "feed") Command.feed,
-    assertTrue "the calendar is on from the start" (sess hx0).calendar,
-    assertTrue "SPC c hides the calendar" !(sess (press hx0 [.char ' ', .char 'c'])).calendar,
+    assertTrue "the calendar is on from the start" ((sess hx0).calendar == .shown),
+    assertTrue "SPC c hides the calendar"
+      ((sess (press hx0 [.char ' ', .char 'c'])).calendar == .hidden),
     assertTrue "SPC c again shows it"
-      (sess (press hx0 [.char ' ', .char 'c', .char ' ', .char 'c'])).calendar,
-    assertTrue "Emacs C-c c hides the calendar" !(sess (press em0 [.ctrl 'c', .char 'c'])).calendar,
-    assertTrue ":calendar hides the calendar" !(sess (cmd hx0 "calendar")).calendar,
+      ((sess (press hx0 [.char ' ', .char 'c', .char ' ', .char 'c'])).calendar == .shown),
+    assertTrue "Emacs C-c c hides the calendar"
+      ((sess (press em0 [.ctrl 'c', .char 'c'])).calendar == .hidden),
+    assertTrue ":calendar hides the calendar" ((sess (cmd hx0 "calendar")).calendar == .hidden),
     assertEq "the calendar shows the month of the journal on the board"
       (sess (press hx0 [.char '['])).calendarDay ⟨2026, 12, 2⟩,
     assertEq "the calendar shows today's month on a named page"
@@ -593,20 +596,7 @@ private def preferencesSuite : List (IO Bool) :=
       ((sess failed).notice, preferences failed)
       (.settingsNotSaved "disk full", { language := .korean }),
     assertEq "keeping the settings successfully leaves the notice alone"
-      (sess (step korean (.persisted none))).notice (.languageSwitched .korean),
-    assertEq "the settings file round-trips every combination"
-      ([Language.english, .korean].flatMap fun language =>
-        [Theme.system, .light, .dark].map fun theme =>
-          let prefs : Preferences := { language, theme }
-          Preferences.ofToml prefs.toToml == prefs)
-      (List.replicate 6 true),
-    assertEq "the settings file is read leniently"
-      (Preferences.ofToml
-        "# mine\r\n  theme='dark'   # at night\r\nlanguage = ko\nfont = \"big\"\n[other]\ntheme = \"light\"\n")
-      { language := .korean, theme := .dark },
-    assertEq "values that are not understood leave the defaults"
-      (Preferences.ofToml "language = \"tlh\"\ntheme = 7\nnonsense\n") {},
-    assertEq "an empty settings file means the defaults" (Preferences.ofToml "") {}]
+      (sess (step korean (.persisted none))).notice (.languageSwitched .korean)]
 
 def suite : List (IO Bool) :=
   preferencesSuite ++ outlineSuite ++ graphSuite ++ savingSuite ++ emacsSuite ++ blockRefSuite ++

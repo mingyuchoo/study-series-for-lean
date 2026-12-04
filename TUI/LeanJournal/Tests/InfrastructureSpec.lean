@@ -1,11 +1,12 @@
 import JournalInfrastructure
 import Tests.Harness
 
-/-! Infrastructure: storage path validation and symlink/atomic-write protections. -/
+/-! Infrastructure: symlink/atomic-write protections, the backup copy and the settings file,
+against a real temporary directory. -/
 
 namespace Tests.InfrastructureSpec
 
-open JournalApplication JournalDomain JournalInfrastructure
+open JournalApplication JournalDomain JournalInfrastructure JournalPersistence
 
 /-- Run a filesystem test inside a fresh temporary directory, removing it afterwards. -/
 private def withTempGraph (name : String) (check : System.FilePath → IO Bool) : IO Bool := do
@@ -143,7 +144,7 @@ private def configSuite : List (IO Bool) :=
       let home := dir / "home" / ".lean-journal"
       let err ← Config.save [cloud, home] korean
       let texts ← [cloud, home].mapM fun root => IO.FS.readFile (root / "config.toml")
-      return err.isNone && texts == [korean.toToml, korean.toToml] &&
+      return err.isNone && texts == [SettingsFile.render korean, SettingsFile.render korean] &&
           (← Config.load [cloud, home]) == korean,
     withTempGraph "settings are read from the first directory that has them" fun dir => do
       let cloud := dir / "cloud"
@@ -181,32 +182,6 @@ private def configSuite : List (IO Bool) :=
         (some "no home directory is known")]
 
 def suite : List (IO Bool) :=
-  [assertTrue "a journal file is a graph path" (Storage.isGraphPath "journals/2026_12_03.org"),
-      assertTrue "a page file is a graph path" (Storage.isGraphPath "pages/Groceries.org"),
-      assertTrue "a namespaced page stays inside pages/"
-        (Storage.isGraphPath (PageId.named "../../etc/passwd").path),
-      assertTrue "a directory outside the layout is refused"
-        (!Storage.isGraphPath "notes/ignored.org"),
-      assertTrue "a path that climbs out of the graph is refused"
-        (!Storage.isGraphPath "pages/../../escape.org"),
-      assertTrue "an absolute path is refused" (!Storage.isGraphPath "/etc/passwd.org"),
-      assertTrue "a backslash (the Windows separator) is refused"
-        (!Storage.isGraphPath (PageId.named "..\\..\\escape").path),
-      assertTrue "a colon (Windows drive / ADS) is refused"
-        (!Storage.isGraphPath (PageId.named "C:escape").path),
-      assertTrue "a Windows reserved device name is refused"
-        (!Storage.isGraphPath (PageId.named "CON").path &&
-          !Storage.isGraphPath (PageId.named "nul").path &&
-          !Storage.isGraphPath (PageId.named "COM1").path),
-      assertTrue "a NUL in the page name is refused"
-        (!Storage.isGraphPath (PageId.named "a\x00b").path),
-      assertTrue "a C1 control character in the page name is refused"
-        (!Storage.isGraphPath (PageId.named s!"a{Char.ofNat 0x9B}b").path),
-      assertTrue "an overlong filename is refused"
-        (!Storage.isGraphPath ("pages/" ++ "".pushn 'a' 252 ++ ".org")),
-      assertTrue "an empty page name is refused" (!Storage.isGraphPath (PageId.named "").path),
-      assertTrue "a file that is not .org is refused" (!Storage.isGraphPath "pages/run.sh")] ++
-    storageIoSuite ++
-    configSuite
+  storageIoSuite ++ configSuite
 
 end Tests.InfrastructureSpec

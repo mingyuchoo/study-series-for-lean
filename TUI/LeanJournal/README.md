@@ -314,7 +314,7 @@ lake lint                       # 린트
 ./scripts/run.sh [옵션]         # 포맷 → 린트 → 빌드 → 테스트 → 실행 (Windows: scripts/run.ps1)
 ```
 
-- 테스트는 [Tests/](Tests)에 계층별로 있습니다: `DomainSpec`, `ApplicationSpec`, `PresentationSpec`, `TerminalSpec`, `CliSpec`. 전이 함수와 뷰가 순수 함수이므로 키 입력부터 화면 줄까지 IO 없이 검사합니다.
+- 테스트는 [Tests/](Tests)에 계층별로 있습니다: `DomainSpec`, `ApplicationSpec`, `PresentationSpec`, `TerminalSpec`, `PersistenceSpec`, `CliSpec`, `InfrastructureSpec`(임시 디렉터리에 실제로 읽고 쓰는 유일한 스펙). 전이 함수와 뷰가 순수 함수이므로 키 입력부터 화면 줄까지 IO 없이 검사합니다.
 - 도움말에 줄을 더하거나 빼면 `Keymap.helpRows`([Machine/Keymap.lean](packages/application/JournalApplication/Machine/Keymap.lean))도 맞춰야 합니다. 어긋나면 `PresentationSpec`이 실패합니다.
 - CI 워크플로([.github/workflows/lean_action_ci.yml](.github/workflows/lean_action_ci.yml))는 `leanprover/lean-action`으로 빌드·테스트·린트를 돌립니다.
 
@@ -342,25 +342,27 @@ Lake **워크스페이스(모노레포)** 로 구성된 Clean Architecture입니
 ```text
 LeanJournal/                      워크스페이스 루트 = 컴포지션 루트
 ├── lakefile.lean                 계층 패키지 require, 실행 파일·테스트 타깃
-├── Main.lean                     순수 계층과 어댑터를 조립 (effect)
-├── LeanJournal/Cli.lean          CLI 옵션 파싱, 그래프·설정 디렉터리 결정 (pure)
-├── Tests.lean, Tests/            계층별 스펙 (Domain/Application/Presentation/Terminal/Cli)
+├── Main.lean                     순수 계층과 어댑터를 조립, 실행 계획(`Cli.Launch`)을 수행 (effect)
+├── LeanJournal/Cli.lean          CLI 옵션 파싱, 그래프·설정 디렉터리 결정, 실행 계획 (pure)
+├── Tests.lean, Tests/            계층별 스펙 (Domain/Application/Presentation/Terminal/Persistence/Cli/Infrastructure)
 ├── scripts/                      run · release 스크립트 (sh, ps1)
 └── packages/
     ├── domain/          JournalDomain          pure   의존성 없음
     ├── application/     JournalApplication     pure   → domain
     ├── presentation/    JournalPresentation    pure   → application
     ├── terminal/        JournalTerminal        pure   → application, presentation
-    └── infrastructure/  JournalInfrastructure  effect → application, presentation, terminal
+    ├── persistence/     JournalPersistence     pure   → application
+    └── infrastructure/  JournalInfrastructure  effect → application, presentation, terminal, persistence
 ```
 
 | 패키지 | 순수성 | 역할 |
 | :--- | :--- | :--- |
 | `JournalDomain` | 순수 | 값 객체 `Date`, 엔티티 `Block`/`Marker`, 애그리거트 `Page`(아웃라인 연산), `Org`(파서·직렬화기), `Link`(페이지·블록 참조 추출), `Uuid`(블록 id), `PageId`(페이지 ↔ 파일 경로) |
-| `JournalApplication` | 순수 | 유스케이스. DCI의 Data·Role·Context, ADT 상태 머신과 전이 함수 `step`, 이펙트 요청(`Effect`), 장치별로 나눈 포트(`Console`·`Oracle`·`Vault`·`Settings`를 묶은 `Ports m`), 포트 위에서 도는 루프 `Program`, 사용자 설정 `Preferences`(언어·테마, `config.toml` 글 ↔ 값) |
+| `JournalApplication` | 순수 | 유스케이스. DCI의 Data·Role·Context, ADT 상태 머신과 전이 함수 `step`, 이펙트 요청(`Effect`), 장치별로 나눈 포트(`Console`·`Oracle`·`Vault`·`Settings`를 묶은 `Ports m`), 포트 위에서 도는 루프 `Program`, 사용자 설정 `Preferences`(언어·테마; 파일에 어떻게 적는지는 모릅니다) |
 | `JournalPresentation` | 순수 | 뷰. `Session → Frame` (장치 독립적인 스타일 있는 줄 목록), 전각 문자 폭 계산, UI 문구(`Wording`: `Notice`·`Report` → 글, 언어별 모듈 `Wording.English`·`Wording.Korean`), 테마(`Theming`: 뷰의 색 → 테마의 색) |
 | `JournalTerminal` | 순수 | 터미널 와이어 프로토콜. 바이트 → `Key` 디코더(상태 머신 `KeyDecoder.step`, UTF-8 포함), `Frame → ANSI` 인코더 |
-| `JournalInfrastructure` | 부수효과 | 포트마다 어댑터 하나: `Terminal`(`Console IO`, `native/tty.c` termios FFI인 `Tty` 위에서), `Host`(`Oracle IO`, `native/clock.c` 날짜 FFI와 난수), `Storage`(`Vault IO`, 그래프 디렉터리 읽기·쓰기), `Config`(`Settings IO`, `config.toml` 읽기·쓰기). 어댑터끼리는 서로 모르고 `Main`이 `Ports IO`로 묶습니다. 판단 로직 없이 읽고 쓰기만 합니다 |
+| `JournalPersistence` | 순수 | 저장소 와이어 프로토콜. `GraphPath`(그래프의 파일을 가리키는 경로인지 검사해서 만든 값; `Folder`는 `journals | pages`), `SettingsFile`(`Preferences` ↔ `config.toml` 글), `Mirror.plan`(백업에 아직 없는 파일 목록) |
+| `JournalInfrastructure` | 부수효과 | 포트마다 어댑터 하나: `Terminal`(`Console IO`, `native/tty.c` termios FFI인 `Tty` 위에서), `Host`(`Oracle IO`, `native/clock.c` 날짜 FFI와 난수), `Storage`(`Vault IO`, 그래프 디렉터리 읽기·쓰기), `Config`(`Settings IO`, `config.toml` 읽기·쓰기), 그리고 시작할 때 기기를 살피는 `Probe`(환경 변수, 디렉터리 존재 여부). 어댑터끼리는 서로 모르고 `Main`이 `Ports IO`로 묶습니다. 어느 경로에 써도 되는지, 설정 파일의 글이 무엇인지, 백업에 무엇을 복사할지는 `JournalPersistence`가, OneDrive 폴더가 어느 것인지는 `Cli`가 정하고, 어댑터는 읽고 쓰기만 합니다 |
 
 ### 설계 원칙과 코드 대응
 
@@ -386,6 +388,9 @@ LeanJournal/                      워크스페이스 루트 = 컴포지션 루�
   inductive Effect | write (id : PageId) (page : Page) | rescan
   inductive Notice | ready | report (report : Report) | opened (page : PageId)
                    | saveFailed (page : PageId) (error : String) | unsaved (count : Nat) | …
+  inductive JournalLayout | feed | single      -- Session.journals
+  inductive CalendarPane | shown | hidden      -- Session.calendar
+  inductive Program.Display | stale | current  -- 다시 그려야 하는지
 
   def step : AppState → Event → AppState
 
@@ -395,11 +400,19 @@ LeanJournal/                      워크스페이스 루트 = 컴포지션 루�
                              | utf8 (seq : List UInt8) (missing : Nat)
 
   def KeyDecoder.step : State → Input → State × Option Signal
+
+  -- 실행 파일이 무엇을 할지도 같은 방식입니다 (LeanJournal.Cli)
+  inductive Cli.Mode | run | snapshot | help
+  inductive Cli.Device | terminal | pipe
+  inductive Cli.Launch | usage | interactive (setup : Setup)
+                       | preview (setup : Setup) (epilogue : List String)
+
+  def Cli.launch : Options → Environment → Device → Launch
   ```
 
   전이 함수는 유스케이스별 모듈로 나뉩니다: `Editing`(블록 제자리 편집), `Navigation`(이동), `Lookup`(조회·링크 따라가기), `Saving`(저장·종료·다시 읽기)이 서로 독립이고, `Commands`가 파싱된 커맨드와 공통 키를 이들에 연결하며, `Helix`/`Emacs`는 키맵 상태별 전이 함수만 가집니다.
 
-  전이 함수와 컨텍스트의 선택지는 `Bool`이 아니라 이름 있는 ADT로 받습니다: `Side`(`before | after`), `Date.Course`(`earlier | later`), `Direction`(`up | down`), `Disposal`(`keep | discard`), `Departure`(`remembered | unremembered`), `EditEntry`(`append | insert | change`), `Nudge`, `Followup`. 그래서 호출부가 `s.startEdit .change`, `s.move .down 1`, `Curation.delete .keep`처럼 읽히고, `startEdit`의 "커서 위치 × 내용 지우기"처럼 뜻 없는 조합은 만들 수 없습니다.
+  전이 함수와 컨텍스트의 선택지는 `Bool`이 아니라 이름 있는 ADT로 받습니다: `Side`(`before | after`), `Date.Course`(`earlier | later`), `Direction`(`up | down`), `Disposal`(`keep | discard`), `Departure`(`remembered | unremembered`), `EditEntry`(`append | insert | change`), `Footer`(`bar | prompt`), `Nudge`, `Followup`. 세션이 기억하는 선택도 같습니다: 저널 피드는 `JournalLayout`, 달력은 `CalendarPane`입니다. 그래서 호출부가 `s.startEdit .change`, `s.move .down 1`, `Curation.delete .keep`처럼 읽히고, `startEdit`의 "커서 위치 × 내용 지우기"처럼 뜻 없는 조합은 만들 수 없습니다.
 
   전이 함수는 사용자에게 알릴 내용을 문자열이 아니라 `Notice` 값으로 세션에 남깁니다([Machine/Notice.lean](packages/application/JournalApplication/Machine/Notice.lean)). 어떤 글로, 어느 키맵의 키 이름으로 보여 줄지는 표현 계층의 `Wording.notice : Language → Keymap → Notice → String`이 정하므로, 애플리케이션 계층에는 상태줄 문구가 없습니다. 결과 목록도 같습니다. `Inquiry`는 목록의 종류를 `Listing`(`backlinks target | search query | agenda | pages | …`)으로, 각 줄을 `HitLabel`(`page | block head | task plan overdue head | entry dirty | link name`)로 돌려주고, 제목과 줄의 글은 `Wording.listing` / `Wording.hit`이 만듭니다. `Report`는 대상 블록의 헤딩 글을 적힌 그대로 싣고, 줄이거나 빈 블록을 "(empty block)"로 바꾸는 일은 `Wording`이 합니다. 언어와 테마도 같은 길을 갑니다. 전이 함수는 `Session.preferences`를 바꾸고 `Effect.persist`를 요청할 뿐이고, 문구는 `Wording`의 언어별 모듈이, 색은 `Theming.paint`가, 파일은 `Config` 어댑터가 맡습니다.
 
@@ -409,14 +422,18 @@ LeanJournal/                      워크스페이스 루트 = 컴포지션 루�
 
   블록 편집은 제자리에서 이루어지고, 편집을 시작할 때의 `Board`를 프롬프트가 들고 있다가 취소하면 되돌리고 저장하면 undo 지점으로 남깁니다. "저장하지 않은 변경"은 플래그가 아니라 `page != disk` 비교이므로, 변경을 모두 실행 취소하면 다시 깨끗한 상태가 됩니다.
 
+- **부수효과의 경계**: `IO`가 나오는 곳은 `JournalInfrastructure`와 컴포지션 루트 `Main`뿐이고, 둘 다 판단하지 않습니다. `Main`은 `Probe`가 읽은 사실(환경 변수, 디렉터리 목록)을 `Cli.oneDriveCandidates`·`Cli.launch`에 넘기고, 돌려받은 `Launch` 값을 그대로 수행합니다. 그래서 "터미널이 아니면 미리보기", "`--help`는 무엇보다 먼저" 같은 규칙과 OneDrive 계정 선택이 모두 IO 없이 테스트됩니다.
+
 ### 증명된 것과 테스트로 확인한 것
 
 - **증명**: 모든 전이가 선택 커서를 범위 안에 둔다(`step_valid`), `halted`는 흡수 상태다(`step_halted`), 입력 커서는 텍스트를 벗어날 수 없다(`LineBuffer`는 zipper), 키 디코더는 타임아웃이 오면 어느 상태에서든 신호를 낸다(`KeyDecoder.step_timeout_emits`).
-- **테스트**: Org 읽기 → 쓰기 왕복이 바이트 단위로 같다는 것, 아웃라인 연산, 두 키맵의 동작, 저장·종료 흐름, 화면 폭 계산, 키 디코딩, CLI 옵션과 그래프 디렉터리 결정은 `lake test`의 스펙으로 확인합니다. Org 왕복은 정리로 증명하지 않았습니다.
+- **테스트**: Org 읽기 → 쓰기 왕복이 바이트 단위로 같다는 것, 아웃라인 연산, 두 키맵의 동작, 저장·종료 흐름, 화면 폭 계산, 키 디코딩, 그래프 경로 검사와 설정 파일 왕복, 백업 계획, CLI 옵션·그래프 디렉터리 결정·실행 계획은 `lake test`의 스펙으로 확인합니다. Org 왕복은 정리로 증명하지 않았습니다.
 
 ### 실행 흐름
 
 ```text
+argv, 환경 ──Probe──▶ Cli.launch (pure) ──Launch──▶ Main.execute
+                                                        │
 tty.c ──Input──▶ KeyDecoder.step ─Signal─▶ Program.loop ──Event──▶ step (pure)
                                           │  ▲                     │
 journals/*.org ◀── Storage ◀──Effect──────┘  └──Event.written──────┤

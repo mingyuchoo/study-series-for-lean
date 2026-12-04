@@ -1,10 +1,13 @@
 import JournalApplication.Ports
+import JournalPersistence
 
-/-! Effectful access to the graph directory (Logseq layout: `journals/` and `pages/`). -/
+/-! Effectful access to the graph directory (Logseq layout: `journals/` and `pages/`).
+Which paths may be touched and what a backup lacks is decided by `JournalPersistence`;
+this module only reads and writes. -/
 
 namespace JournalInfrastructure.Storage
 
-open JournalApplication
+open JournalApplication JournalPersistence
 
 /-- Maximum `.org` file size read from disk (16 MiB), preventing memory exhaustion on
 oversized or malicious files in a shared graph. -/
@@ -14,44 +17,6 @@ def maxFileBytes : UInt64 :=
 /-- Owner-only directory permissions (`0700`). -/
 private def privateDirRights : IO.FileRight :=
   { user := { read := true, write := true, execution := true } }
-
-/-- Windows device names that cannot safely be used as file stems (case-insensitive). -/
-private def isWindowsReserved (file : String) : Bool :=
-  let base := ((file.splitOn ".").headD "").toLower
-  base == "con" || base == "prn" || base == "aux" || base == "nul" || base == "com1" ||
-    base == "com2" ||
-    base == "com3" ||
-    base == "com4" ||
-    base == "com5" ||
-    base == "com6" ||
-    base == "com7" ||
-    base == "com8" ||
-    base == "com9" ||
-    base == "lpt1" ||
-    base == "lpt2" ||
-    base == "lpt3" ||
-    base == "lpt4" ||
-    base == "lpt5" ||
-    base == "lpt6" ||
-    base == "lpt7" ||
-    base == "lpt8" ||
-    base == "lpt9"
-
-/-- Whether `relative` names a file of the graph: `journals/<file>.org` or
-`pages/<file>.org` and nothing else. Page names come from links in files that may have
-been written elsewhere, so a path is only trusted once it has passed here: it has exactly
-one directory level (no `..` step can be spelled with `/`), no backslash or colon (path
-separators, drive letters and NTFS alternate data streams on Windows), no Windows reserved
-device name, no C0/DEL/C1 control character (a NUL would cut the name short on its way to
-the operating system), and fits within standard filename limits. -/
-def isGraphPath (relative : String) : Bool :=
-  match relative.splitOn "/" with
-  | [dir, file] =>
-    (dir == "journals" || dir == "pages") && file.endsWith ".org" && file.utf8ByteSize > 4 &&
-      file.utf8ByteSize ≤ 255 &&
-      !isWindowsReserved file &&
-      !file.any fun c => c == '\\' || c == ':' || c.val < 32 || (127 ≤ c.val && c.val < 160)
-  | _ => false
 
 /-- Inspect `path` without following a trailing symbolic link; returns `none` if absent. -/
 private def symlinkMetadata? (path : System.FilePath) : IO (Option IO.FS.Metadata) := do
@@ -95,8 +60,8 @@ private opaque writePrivate (dir : @& String) (temp : @& String) (file : @& Stri
 `maxFileBytes`, files that are not UTF-8, and missing directories are skipped. -/
 def readGraph (root : System.FilePath) : IO (List (String × String)) := do
   let mut files : Array (String × String) := #[]
-  for dir in ["journals", "pages"] do
-    let path := root / dir
+  for folder in Folder.all do
+    let path := root / folder.name
     if let some dirInfo← symlinkMetadata? path then
       if dirInfo.type == .dir then
         let entries ←
@@ -105,12 +70,11 @@ def readGraph (root : System.FilePath) : IO (List (String × String)) := do
           catch _ =>
             pure #[]
         for entry in entries do
-          let rel := s!"{dir}/{entry.fileName}"
-          if isGraphPath rel then
+          if GraphPath.isSafeFile entry.fileName then
             try
               let bytes ← readRegular path.toString entry.fileName maxFileBytes
               if let some text := String.fromUTF8? bytes then
-                files := files.push (rel, text)
+                files := files.push (GraphPath.relative { folder, file := entry.fileName }, text)
             catch _ =>
               pure ()
   return files.toList
@@ -135,29 +99,28 @@ private def ensureSubdir (dir : System.FilePath) : IO (Option String) := do
     mkdirPrivate dir.toString
     return none
 
+/-- The error for a path that does not name a file of the graph. -/
+private def refusedName : String :=
+  "the page name cannot be used as a file name"
+
 /-- Write `text` to a graph-relative path, creating directories as needed. Paths that do
-not name a file of the graph (`isGraphPath`), or traverse/target symbolic links, are
+not name a file of the graph (`GraphPath.parse?`), or traverse/target symbolic links, are
 refused. The text is written to an exclusively created, owner-only (`0600`) temporary file
 with a random name and then atomically renamed into place, cleaning up on failure; the
 directory is opened once, without following a link, and both files are reached through it.
 Returns an error message on failure. -/
 def writeFile (root : System.FilePath) (relative : String) (text : String) : IO (Option String) :=
   do
-  if !isGraphPath relative then
-    return some "the page name cannot be used as a file name"
+  let some path := GraphPath.parse? relative | return some refusedName
   try
     ensureRoot root
-    match relative.splitOn "/" with
-    | [dir, file] =>
-      let parent := root / dir
-      if let some err← ensureSubdir parent then
-        return some err
-      -- The temporary name is short whatever the page is called, so that a page whose
-      -- file name is near the limit can still be saved.
-      writePrivate parent.toString s!".{← tempNonce}.tmp" file text.toUTF8
-      return none
-    | _ =>
-      return some "the page name cannot be used as a file name"
+    let parent := root / path.folder.name
+    if let some err← ensureSubdir parent then
+      return some err
+    -- The temporary name is short whatever the page is called, so that a page whose
+    -- file name is near the limit can still be saved.
+    writePrivate parent.toString s!".{← tempNonce}.tmp" path.file text.toUTF8
+    return none
   catch error =>
     return some (toString error)
 
@@ -192,12 +155,10 @@ whose text differs is written to `backup`. One-way and additive: `root` is never
 and nothing is deleted from `backup`. Returns one message per file that could not be
 copied. -/
 def mirror (root backup : System.FilePath) : IO (List String) := do
-  let kept ← readGraph backup
   let mut errors : Array String := #[]
-  for (relative, text) in ← readGraph root do
-    if kept.lookup relative != some text then
-      if let some error← writeFile backup relative text then
-        errors := errors.push s!"{relative}: {error}"
+  for (relative, text) in Mirror.plan (← readGraph root) (← readGraph backup) do
+    if let some error← writeFile backup relative text then
+      errors := errors.push (Mirror.failure relative error)
   return errors.toList
 
 /-- The `Vault` port on `root` that also keeps a copy in `backup`: the graph is read from
@@ -209,7 +170,7 @@ def mirroredVault (root backup : System.FilePath) (report : String → IO Unit) 
     let outcome ← writeFile root relative text
     if outcome.isNone then
       if let some error← writeFile backup relative text then
-        report s!"{relative}: {error}"
+        report (Mirror.failure relative error)
     return outcome
 
 end JournalInfrastructure.Storage

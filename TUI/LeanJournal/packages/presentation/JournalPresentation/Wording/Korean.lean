@@ -339,8 +339,13 @@ def weekdays : String :=
   " 일 월 화 수 목 금 토"
 
 /-- What is on the board, for the summary bar. -/
-def heading (feed : Bool) : PageId → String
-  | .journal date => s!"{if feed then "저널 피드" else "저널"}: {day date}"
+def heading (layout : JournalLayout) : PageId → String
+  | .journal date =>
+    let kind :=
+      match layout with
+      | .feed => "저널 피드"
+      | .single => "저널"
+    s!"{kind}: {day date}"
   | .named name => s!"페이지: {name}"
 
 /-- The size of the page on the board and the number of pages with unsaved changes. -/

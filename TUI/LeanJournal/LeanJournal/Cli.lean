@@ -6,6 +6,22 @@ namespace LeanJournal.Cli
 
 open JournalApplication
 
+/-- What the executable was asked to do. -/
+inductive Mode where
+  /-- Run the application (a static preview when there is no terminal to run it on). -/
+  | run
+  /-- Print one rendered frame and exit. -/
+  | snapshot
+  /-- Print the usage text and exit. -/
+  | help
+  deriving Repr, BEq, DecidableEq
+
+/-- Ask for `wanted`: a request for help, once made, stands whatever else is asked. -/
+def Mode.ask (mode wanted : Mode) : Mode :=
+  match mode with
+  | .help => .help
+  | .run | .snapshot => wanted
+
 structure Options where
   keymap : Keymap := .helix
   /-- Graph directory given on the command line. -/
@@ -14,8 +30,7 @@ structure Options where
   language : Option Language := none
   /-- Theme for this run, instead of the one in the settings file. -/
   theme : Option Theme := none
-  snapshot : Bool := false
-  showHelp : Bool := false
+  mode : Mode := .run
   deriving Repr, BEq
 
 /-- The environment variables that matter to the executable, as read at start-up. -/
@@ -36,6 +51,39 @@ structure Environment where
 
 private def nonEmpty (value : Option String) : Option String :=
   value.filter (!·.isEmpty)
+
+/-! ### Finding the OneDrive folder
+
+The shell gathers the facts (variables, directory listings, which directories exist);
+what they mean is decided here. -/
+
+/-- The variables the Windows OneDrive client sets, the preferred one first. -/
+def oneDriveVariables : List String :=
+  ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"]
+
+/-- The home directory OneDrive is looked for under: `$HOME`, else `%USERPROFILE%`. -/
+def oneDriveHome (home userProfile : Option String) : Option String :=
+  nonEmpty (nonEmpty home <|> userProfile)
+
+/-- Where macOS mounts cloud storage accounts. -/
+def cloudStorage (home : String) : System.FilePath :=
+  (home : System.FilePath) / "Library" / "CloudStorage"
+
+/-- The directories that may be the OneDrive sync folder, the most likely first: those the
+Windows client names in its variables (`named`), else the macOS mount among the entries of
+`cloudStorage` (`mounts`; the personal account first, else the first by name), else a
+plain `~/OneDrive`. The first that exists is the one. -/
+def oneDriveCandidates (named : List String) (home : Option String) (mounts : List String) :
+    List System.FilePath :=
+  let underHome :=
+    match home with
+    | none => []
+    | some home =>
+      let accounts := (mounts.filter (·.startsWith "OneDrive")).mergeSort (· ≤ ·)
+      let preferred :=
+        if accounts.contains "OneDrive-Personal" then some "OneDrive-Personal" else accounts.head?
+      (preferred.map (cloudStorage home / ·)).toList ++ [(home : System.FilePath) / "OneDrive"]
+  (named.filter (!·.isEmpty)).map System.FilePath.mk ++ underHome
 
 /-- `~/.lean-journal`, when a home directory is known. -/
 def homeGraph (env : Environment) : Option System.FilePath :=
@@ -92,6 +140,66 @@ def migrationHint (opts : Options) (env : Environment) : Option String :=
     else none
   | _, _, _ => none
 
+/-! ### The launch plan -/
+
+/-- Everything decided before a session starts: which keymap, where the graph and its
+backup are, where settings are kept, and what to tell the user afterwards. -/
+structure Setup where
+  keymap : Keymap
+  /-- The graph directory. -/
+  root : System.FilePath
+  /-- Where saved files are copied as a local backup, if anywhere. -/
+  backup : Option System.FilePath
+  /-- The directories `config.toml` is kept in, the one read first leading. -/
+  settingsRoots : List System.FilePath
+  /-- A note for the user, printed once the screen is theirs again. -/
+  hint : Option String
+  deriving Repr, BEq
+
+def setup (opts : Options) (env : Environment) : Setup :=
+  { keymap := opts.keymap
+    root := graphRoot opts env
+    backup := backupRoot opts env
+    settingsRoots := settingsRoots env
+    hint := migrationHint opts env }
+
+/-- What standard input and output are attached to. -/
+inductive Device where
+  | terminal
+  | pipe
+  deriving Repr, BEq, DecidableEq
+
+/-- What the executable does once its options and environment are known. -/
+inductive Launch where
+  /-- Print the usage text. -/
+  | usage
+  /-- Run the application on the terminal. -/
+  | interactive (setup : Setup)
+  /-- Print one frame of the starting session, then `epilogue`. -/
+  | preview (setup : Setup) (epilogue : List String)
+  deriving Repr, BEq
+
+/-- What follows the frame when the application cannot run for want of a terminal. -/
+def pipeEpilogue (keymap : Keymap) : List String :=
+  ["",
+    s!"[LeanJournal] Non-interactive terminal detected; showing static preview ({keymap.label} keymap).",
+    "Run in an interactive terminal for full keyboard TUI mode (use --emacs or --helix)."]
+
+/-- Decide what to do: the pure transition from what was asked and found to the launch. -/
+def launch (opts : Options) (env : Environment) (device : Device) : Launch :=
+  match opts.mode, device with
+  | .help, _ => .usage
+  | .snapshot, _ => .preview (setup opts env) []
+  | .run, .terminal => .interactive (setup opts env)
+  | .run, .pipe => .preview (setup opts env) (pipeEpilogue opts.keymap)
+
+/-- The lines telling the user that the backup copy is incomplete; none when it is whole. -/
+def backupReport (backup : System.FilePath) (errors : List String) : List String :=
+  if errors.isEmpty then []
+  else
+    s!"[LeanJournal] The local backup in {backup} is incomplete:" ::
+      errors.map fun error => s!"  {error}"
+
 def usageText : String :=
   String.intercalate "\n"
     ["LeanJournal — Logseq-style Org outliner and journal (pure Lean 4 + POSIX termios TUI)", "",
@@ -122,9 +230,9 @@ def parseArgs (args : List String) : Except String Options :=
   go args {}
 where go : List String → Options → Except String Options
     | [], opts => .ok opts
-    | "--snapshot" :: rest, opts => go rest { opts with snapshot := true }
-    | "-h" :: rest, opts => go rest { opts with showHelp := true }
-    | "--help" :: rest, opts => go rest { opts with showHelp := true }
+    | "--snapshot" :: rest, opts => go rest { opts with mode := opts.mode.ask .snapshot }
+    | "-h" :: rest, opts => go rest { opts with mode := .help }
+    | "--help" :: rest, opts => go rest { opts with mode := .help }
     | "--helix" :: rest, opts => go rest { opts with keymap := .helix }
     | "--emacs" :: rest, opts => go rest { opts with keymap := .emacs }
     | "--keymap" :: val :: rest, opts =>

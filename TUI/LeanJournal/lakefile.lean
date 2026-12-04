@@ -20,6 +20,8 @@ require JournalPresentation from "packages" / "presentation"
 
 require JournalTerminal from "packages" / "terminal"
 
+require JournalPersistence from "packages" / "persistence"
+
 require JournalInfrastructure from "packages" / "infrastructure"
 
 lean_lib LeanJournal

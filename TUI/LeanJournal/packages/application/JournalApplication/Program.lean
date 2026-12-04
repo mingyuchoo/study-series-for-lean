@@ -16,17 +16,24 @@ def perform (ports : Ports m) : Effect → m Event
   | .persist preferences => do
     return .persisted (← ports.settings.save preferences)
 
+/-- Whether what the console shows is still the current session. -/
+inductive Display where
+  /-- The session changed since it was last presented. -/
+  | stale
+  | current
+  deriving Repr, BEq, DecidableEq
+
 /-- The imperative shell: perform pending effects, read a signal, run the pure `step`,
 present the result. Re-renders only when the state changed. All effects go through `ports`. -/
-partial def loop (ports : Ports m) (state : AppState) (needsRender : Bool := true) : m Unit := do
-  let advance (event : Event) : m Unit := loop ports (step state event) true
+partial def loop (ports : Ports m) (state : AppState) (display : Display := .stale) : m Unit := do
+  let advance (event : Event) : m Unit := loop ports (step state event) .stale
   match state.session?, state.dequeue? with
   | none, _ =>
     pure ()
   | some _, some (effect, rest) =>
-    loop ports (step rest (← perform ports effect)) true
+    loop ports (step rest (← perform ports effect)) .stale
   | some session, none =>
-    if needsRender then
+    if display == .stale then
       ports.console.present session
     match ← ports.console.nextSignal with
     | .key key =>
@@ -43,7 +50,7 @@ partial def loop (ports : Ports m) (state : AppState) (needsRender : Bool := tru
         ports.console.clear
         advance (.resized viewport)
       else
-        loop ports state false
+        loop ports state .current
 
 /-- The session the application starts with: today's journal of the graph on disk. -/
 def start (ports : Ports m) (keymap : Keymap := .helix) (graph : String := "")

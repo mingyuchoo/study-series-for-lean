@@ -79,8 +79,8 @@ def weekdays : Language → String
   | .english => English.weekdays
   | .korean => Korean.weekdays
 
-/-- What is on the board (`feed`: as a journal feed), for the summary bar. -/
-def heading : Language → Bool → PageId → String
+/-- What is on the board (and how journals are laid out), for the summary bar. -/
+def heading : Language → JournalLayout → PageId → String
   | .english => English.heading
   | .korean => Korean.heading
 
