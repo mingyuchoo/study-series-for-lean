@@ -181,6 +181,8 @@ def notice (keymap : Keymap) : Notice → String
   | .reloading => "그래프를 다시 읽는 중…"
   | .reloaded files => s!"파일 {files}개를 다시 읽었습니다"
   | .reloadedChanged files page => s!"파일 {files}개를 다시 읽었습니다. {page.title}이(가) 디스크에서 바뀌었습니다"
+  | .loadedWithSkipped count => s!"읽지 못한 파일 {count}개를 건너뛰었습니다 — 덮어쓰기에서 보호됩니다"
+  | .saveBlocked page => s!"{page.title} 저장 거부: 디스크의 기존 파일을 읽지 못했습니다"
   | .commandPrompt =>
     match keymap with
     | .helix => "명령 (:w :q :page <이름> :search <검색어> :agenda :backlinks :help)"

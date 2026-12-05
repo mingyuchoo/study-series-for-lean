@@ -57,11 +57,14 @@ def withRawTerminal (action : IO α) : IO α := do
   let code ← enableRawCode
   if code != 0 then
     throw <| IO.userError s!"Failed to enable raw terminal mode (code {code})."
-  writeFlush (Ansi.enterAltScreen ++ Ansi.hideCursor ++ Ansi.clearScreen)
   try
+    writeFlush (Ansi.enterAltScreen ++ Ansi.hideCursor ++ Ansi.clearScreen)
     action
   finally
-    writeFlush (Ansi.reset ++ Ansi.showCursor ++ Ansi.leaveAltScreen)
+    try
+      writeFlush (Ansi.reset ++ Ansi.showCursor ++ Ansi.leaveAltScreen)
+    catch _ =>
+      pure ()
     disableRaw
 
 end JournalInfrastructure.Tty

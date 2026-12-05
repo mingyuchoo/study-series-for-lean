@@ -173,8 +173,24 @@ private def savingSuite : List (IO Bool) :=
     | some (.write id page, rest) => step rest (.written id page (some "disk full"))
     | _ => closing
   let reloadedDirty :=
-    step edited (.scanned [(journalPath, "* from disk\n"), ("pages/Lean.org", "* changed\n")])
-  let reloadedClean := step hx0 (.scanned [(journalPath, "* from disk\n")])
+    step edited
+      (.scanned { files := [(journalPath, "* from disk\n"), ("pages/Lean.org", "* changed\n")] })
+  let reloadedClean := step hx0 (.scanned { files := [(journalPath, "* from disk\n")] })
+  let reloadedSkipped :=
+    step hx0
+      (.scanned { files := [(journalPath, "* from disk\n")], skipped := ["pages/Secret.org"] })
+  let initialSkipped : AppState :=
+    .running
+      (Session.initial { rows := 24, cols := 80 } .helix today sampleFiles "test" {}
+        JournalPresentation.View.helpExtent ["pages/Broken.org"])
+  let editedSkipped :=
+    press (typeText (press (cmd initialSkipped "page Broken") [.char 'o']) "draft") [.esc]
+  let saveSkipped := cmd editedSkipped "w"
+  let saveAllOnlySkipped := cmd editedSkipped "wa"
+  let saveAndQuitSkipped := cmd editedSkipped "wq"
+  let editedBoth := press (cmd editedSkipped "today") [.char 'x']
+  let saveAllMixed := cmd editedBoth "wa"
+  let saveAndQuitMixed := cmd editedBoth "wq"
   [assertTrue "an edit makes the page dirty" (isDirty edited),
     assertEq "nothing is written before :w" (writes edited) [],
     assertEq ":w asks for the journal file to be written" (writes saving) [journalPath],
@@ -213,7 +229,30 @@ private def savingSuite : List (IO Bool) :=
     assertEq "reload keeps unsaved changes" (headAt reloadedDirty 0) "DOING buy milk [[Groceries]]",
     assertEq "reload updates other pages"
       (((sess reloadedDirty).library.get (.named "Lean")).page.blocks.toList.map Block.headText)
-      ["changed"]]
+      ["changed"],
+    assertEq "initial load with skipped files reports the skipped count"
+      (sess initialSkipped).notice (.loadedWithSkipped 1),
+    assertEq "reload with skipped files reports the skipped count and records them"
+      ((sess reloadedSkipped).notice, (sess reloadedSkipped).library.isSkipped (.named "Secret"))
+      (.loadedWithSkipped 1, true),
+    assertEq ":w refuses to overwrite a skipped page"
+      (writes saveSkipped, (sess saveSkipped).notice) ([], .saveBlocked (.named "Broken")),
+    assertEq ":wa refuses when only skipped pages are dirty"
+      (writes saveAllOnlySkipped, (sess saveAllOnlySkipped).notice)
+      ([], .saveBlocked (.named "Broken")),
+    assertTrue ":wq refuses to close or halt when a skipped page is dirty"
+      (!saveAndQuitSkipped.isHalted &&
+        (match saveAndQuitSkipped with
+        | .running { notice := .saveBlocked (.named "Broken"), .. } => true
+        | _ => false)),
+    assertEq ":wa queues only writable pages and warns about skipped ones"
+      (writes saveAllMixed, (sess saveAllMixed).notice)
+      ([journalPath], .saveBlocked (.named "Broken")),
+    assertTrue ":wq refuses to close when both writable and skipped pages are dirty"
+      (!saveAndQuitMixed.isHalted &&
+        (match saveAndQuitMixed with
+        | .running { notice := .saveBlocked (.named "Broken"), outbox := [], .. } => true
+        | _ => false))]
 
 private def emacsSuite : List (IO Bool) :=
   let moved := press em0 [.ctrl 'n', .ctrl 'n', .ctrl 'p']
@@ -519,7 +558,7 @@ private def scriptedPorts (viewport : Viewport) : Ports (StateM Script) where
       clear := modify fun script => { script with cleared := script.cleared + 1 } }
   oracle := { today := pure today, entropy := pure 7 }
   vault :=
-    { readGraph := pure sampleFiles
+    { readGraph := pure { files := sampleFiles }
       writeFile := fun path text =>
         modifyGet fun script =>
           (none, { script with written := script.written ++ [(path, text)] }) }
@@ -564,7 +603,7 @@ private def programSuite : List (IO Bool) :=
        (event, script.written))
       (.written (.journal today) page none, [(journalPath, journalText)]),
     assertEq "Program.perform reads the graph again"
-      ((Program.perform ports .rescan).run { signals := [] }).1 (.scanned sampleFiles),
+      ((Program.perform ports .rescan).run { signals := [] }).1 (.scanned { files := sampleFiles }),
     assertEq "Program.perform stores the settings"
       (let (event, script) :=
         (Program.perform ports (.persist { theme := .dark })).run { signals := [] }
@@ -667,13 +706,14 @@ private def historySuite : List (IO Bool) :=
       ((history.back 2).bind fun (restored, after) => after.forward restored) (some (2, history))]
 
 private def librarySuite : List (IO Bool) :=
-  let library := Library.ofFiles sampleFiles
+  let library := Library.ofFiles sampleFiles ["pages/Unreadable.org", "journals/bad.org"]
   let groceries := PageId.ofTitle "Groceries"
   let lean := PageId.ofTitle "Lean"
   let changed := Org.parse "* changed\n"
   let edited := library.setPage groceries changed
   let refreshed :=
     edited.refresh [("pages/Groceries.org", "* on disk\n"), ("pages/New.org", "* new\n")]
+      ["pages/StillBad.org"]
   let orphaned := edited.refresh []
   let refs := Library.ofFiles refFiles
   [assertEq "Library.find? finds a page" ((library.find? groceries).map (·.id)) (some groceries),
@@ -698,6 +738,11 @@ private def librarySuite : List (IO Bool) :=
     assertEq "Library.refresh still counts the unsaved page" refreshed.dirtyCount 1,
     assertEq "Library.refresh keeps an unsaved page whose file is gone"
       ((orphaned.get groceries).page, orphaned.dirtyCount, orphaned.docs.size) (changed, 1, 1),
+    assertEq "Library.isSkipped tracks skipped pages case-insensitively and survives setPage"
+      (library.isSkipped (.named "unreadable"), library.isSkipped groceries,
+        (library.setPage (.named "unreadable") changed).isSkipped (.named "Unreadable"),
+        refreshed.isSkipped (.named "StillBad"))
+      (true, false, true, true),
     assertTrue "Page.identical: equal pages" (Page.identical journalPage (Org.parse journalText)),
     assertTrue "Page.identical: a block differs"
       !(Page.identical journalPage (journalPage.modify 4 (·.cycleMarker))),
@@ -961,6 +1006,12 @@ private def inquirySuite : List (IO Bool) :=
     assertEq "Inquiry.journalDays merges further days in, once each"
       (Inquiry.journalDays library [today.prev.prev, today.next, today, today.next])
       [today.next, today, today.prev, today.prev.prev],
+    assertEq "Inquiry.journalDays handles 30,000 extra dates without stack overflow"
+      (let manyDates : List Date :=
+        (List.range 30000).map fun i => ⟨2000 + i / 336, (i % 336) / 28 + 1, (i % 28) + 1⟩
+       let days := Inquiry.journalDays library (today :: manyDates)
+       (days.length, days.head?, days.getLast?))
+      (30000, some ⟨2089, 4, 12⟩, some ⟨2000, 1, 1⟩),
     assertEq "Inquiry.pages lists journals, then pages by name"
       ((Inquiry.pages library).listing, places (Inquiry.pages library))
       (.pages,

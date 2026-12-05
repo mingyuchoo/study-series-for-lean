@@ -444,37 +444,43 @@ private def plainLine (indent : Nat) (text : String) : BodyLine × Region :=
                 | none => ({ role := .text, spans := lead ++ inline text }, .none)
               else ({ role := .text, spans := lead ++ inline text }, .none)
 
-private def classify : List String → Nat → Region → List BodyLine
-  | [], _, _ => []
-  | line :: rest, base, region =>
-    let lineIndent := indentOf line
-    let indent := lineIndent - base
-    let text := line.trimAscii.toString
-    match region with
-    | .none =>
-      let (out, next) := plainLine indent text
-      out :: classify rest base next
-    | .code =>
-      if lowerPrefix text "#+end_" then
-        { role := .aux, spans := spaces indent ++ [{ text, tone := .aux }] } ::
-          classify rest base .none
-      else
-        let kept := (line.drop (min base lineIndent)).toString
-        { role := .code, spans := [{ text := kept, tone := .code }] } :: classify rest base .code
-    | .quote =>
-      if lowerPrefix text "#+end_" then
-        { role := .aux, spans := spaces indent ++ [{ text, tone := .aux }] } ::
-          classify rest base .none
-      else
-        { role := .quote, spans := spaces indent ++ inline text { text := "", italic := true } } ::
-          classify rest base .quote
+private def classify (lines : List String) (base : Nat) : List BodyLine :=
+  Id.run do
+    let mut out : Array BodyLine := Array.mkEmpty lines.length
+    let mut region : Region := .none
+    for line in lines do
+      let lineIndent := indentOf line
+      let indent := lineIndent - base
+      let text := line.trimAscii.toString
+      match region with
+      | .none =>
+        let (bodyLine, next) := plainLine indent text
+        out := out.push bodyLine
+        region := next
+      | .code =>
+        if lowerPrefix text "#+end_" then
+          out := out.push { role := .aux, spans := spaces indent ++ [{ text, tone := .aux }] }
+          region := .none
+        else
+          let kept := (line.drop (min base lineIndent)).toString
+          out := out.push { role := .code, spans := [{ text := kept, tone := .code }] }
+      | .quote =>
+        if lowerPrefix text "#+end_" then
+          out := out.push { role := .aux, spans := spaces indent ++ [{ text, tone := .aux }] }
+          region := .none
+        else
+          out :=
+            out.push
+              { role := .quote,
+                spans := spaces indent ++ inline text { text := "", italic := true } }
+    return out.toList
 
 /-- Read the body lines of a block. Indentation shared by every line is dropped; what
 remains (nested lists, code) is kept. -/
 def body (lines : List String) : List BodyLine :=
   let indents := (lines.filter fun line => !line.trimAscii.isEmpty).map indentOf
   let base := indents.foldl min (indents.headD 0)
-  classify lines base .none
+  classify lines base
 
 end Markup
 

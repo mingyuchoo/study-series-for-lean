@@ -29,6 +29,8 @@ inductive State where
   | escape
   /-- `ESC [` was read, followed by `seq`. -/
   | csi (seq : List UInt8)
+  /-- `ESC [` exceeded `csiLimit`; draining remaining CSI payload bytes. -/
+  | csiDiscard (seen : Nat)
   /-- `ESC O` was read. -/
   | ss3
   /-- A UTF-8 sequence has begun with `seq` and lacks `missing` more bytes. -/
@@ -130,9 +132,17 @@ private def isControlChar (c : Char) : Bool :=
 def isCsiFinal (b : UInt8) : Bool :=
   b.toNat >= 0x40 && b.toNat <= 0x7E
 
-/-- Longest CSI payload the decoder waits for before giving up on the sequence. -/
+/-- Whether `b` is a CSI parameter (`0x30..0x3F`) or intermediate (`0x20..0x2F`) byte. -/
+def isCsiPayload (b : UInt8) : Bool :=
+  b.toNat >= 0x20 && b.toNat <= 0x3F
+
+/-- Longest CSI payload the decoder buffers for recognition before switching to drain mode. -/
 def csiLimit : Nat :=
   8
+
+/-- Maximum CSI payload bytes drained before abandoning an unterminated sequence. -/
+def csiDiscardLimit : Nat :=
+  64
 
 /-- A key is complete: report it and return to the ground state. -/
 private def emit (key : Key) : State × Option Signal :=
@@ -156,26 +166,38 @@ def step : State → Input → State × Option Signal
   | .csi [], .timeout => emit (.alt '[')
   | .csi seq, .timeout => emit (decodeCsiSeq seq)
   | .csi seq, .byte b =>
-    let read := seq ++ [b]
-    if isCsiFinal b || read.length ≥ csiLimit then emit (decodeCsiSeq read) else (.csi read, none)
+    if isCsiFinal b then emit (decodeCsiSeq (seq ++ [b]))
+    else
+      if isCsiPayload b then
+        let read := seq ++ [b]
+        if read.length ≥ csiLimit then (.csiDiscard read.length, none) else (.csi read, none)
+      else if b == 27 then (.escape, none) else emit .unknown
+  | .csiDiscard _, .timeout => emit .unknown
+  | .csiDiscard seen, .byte b =>
+    if isCsiFinal b then emit .unknown
+    else
+      if isCsiPayload b && seen < csiDiscardLimit then (.csiDiscard (seen + 1), none)
+      else if b == 27 then (.escape, none) else emit .unknown
   | .ss3, .timeout => emit (.alt 'O')
   | .ss3, .byte b => emit (decodeSs3Byte b)
   | .utf8 _ _, .timeout => emit .unknown
   | .utf8 seq missing, .byte b =>
-    let read := seq ++ [b]
-    if missing ≤ 1 then
-      let key :=
-        match decodeUtf8 read with
-        | some c => if isControlChar c then .unknown else .char c
-        | none => .unknown
-      emit key
-    else (.utf8 read (missing - 1), none)
+    if (b &&& 0xC0) != 0x80 then emit .unknown
+    else
+      let read := seq ++ [b]
+      if missing ≤ 1 then
+        let key :=
+          match decodeUtf8 read with
+          | some c => if isControlChar c then .unknown else .char c
+          | none => .unknown
+        emit key
+      else (.utf8 read (missing - 1), none)
 
 /-- A timeout always ends the key in progress, so the shell never waits on a half-read
 sequence for longer than one poll interval. -/
 theorem step_timeout_emits (state : State) : (step state .timeout).2.isSome := by
   match state with
-  | .ground | .escape | .ss3 | .utf8 _ _ | .csi [] | .csi (_ :: _) => rfl
+  | .ground | .escape | .ss3 | .utf8 _ _ | .csi [] | .csi (_ :: _) | .csiDiscard _ => rfl
 
 /-- Run the decoder over `inputs` and return the first signal it reports (`idle` if the
 inputs run out in the middle of a key). -/

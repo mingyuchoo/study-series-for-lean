@@ -34,7 +34,7 @@ private def readKey (state : KeyDecoder.State) : Nat → IO Signal
 def readSignal : IO Signal := do
   if ← Tty.pollResized then
     return .resized
-  match ← readKey .ground (KeyDecoder.csiLimit + 4) with
+  match ← readKey .ground (KeyDecoder.csiDiscardLimit + 4) with
   | .idle =>
     return if ← Tty.pollResized then .resized else .idle
   | signal =>

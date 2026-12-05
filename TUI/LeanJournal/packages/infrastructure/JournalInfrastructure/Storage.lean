@@ -51,10 +51,12 @@ private opaque writePrivate (dir : @& String) (temp : @& String) (file : @& Stri
     (data : @& ByteArray) : IO Unit
 
 /-- Every readable regular `.org` file under `journals/` and `pages/`, as
-`(graph-relative path, text)`. Symbolic links, special files, files exceeding
-`maxFileBytes`, files that are not UTF-8, and missing directories are skipped. -/
-def readGraph (root : System.FilePath) : IO (List (String × String)) := do
+`(graph-relative path, text)`, alongside graph-relative paths of valid page or journal
+files that could not be read (symbolic links, special files, files exceeding
+`maxFileBytes`, invalid UTF-8, or read errors). Missing directories are ignored. -/
+def readGraph (root : System.FilePath) : IO GraphLoad := do
   let mut files : Array (String × String) := #[]
+  let mut skipped : Array String := #[]
   for folder in Folder.all do
     let path := root / folder.name
     if let some dirInfo← symlinkMetadata? path then
@@ -66,13 +68,20 @@ def readGraph (root : System.FilePath) : IO (List (String × String)) := do
             pure #[]
         for entry in entries do
           if GraphPath.isSafeFile entry.fileName then
+            let relative := GraphPath.relative { folder, file := entry.fileName }
+            let isGraphPage := (PageId.ofPath? relative).isSome
             try
               let bytes ← readRegular path.toString entry.fileName maxFileBytes
-              if let some text := String.fromUTF8? bytes then
-                files := files.push (GraphPath.relative { folder, file := entry.fileName }, text)
+              match String.fromUTF8? bytes with
+              | some text =>
+                files := files.push (relative, text)
+              | none =>
+                if isGraphPage then
+                  skipped := skipped.push relative
             catch _ =>
-              pure ()
-  return files.toList
+              if isGraphPage then
+                skipped := skipped.push relative
+  return { files := files.toList, skipped := skipped.toList }
 
 /-- Create the graph directory if it is missing, readable by its owner alone: a journal is
 private. A directory that already exists keeps the permissions its owner gave it. -/
@@ -151,7 +160,7 @@ and nothing is deleted from `backup`. Returns one message per file that could no
 copied. -/
 def mirror (root backup : System.FilePath) : IO (List String) := do
   let mut errors : Array String := #[]
-  for (relative, text) in Mirror.plan (← readGraph root) (← readGraph backup) do
+  for (relative, text) in Mirror.plan (← readGraph root).files (← readGraph backup).files do
     if let some error← writeFile backup relative text then
       errors := errors.push (Mirror.failure relative error)
   return errors.toList

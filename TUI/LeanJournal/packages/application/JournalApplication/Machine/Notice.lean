@@ -83,6 +83,10 @@ inductive Notice where
   | reloaded (files : Nat)
   /-- The graph was read again and the page on the board had changed on disk. -/
   | reloadedChanged (files : Nat) (page : PageId)
+  /-- One or more unreadable files on disk were skipped when loading or reloading. -/
+  | loadedWithSkipped (count : Nat)
+  /-- Refused to overwrite a page whose existing file on disk could not be read. -/
+  | saveBlocked (page : PageId)
   -- Commands, help and keymaps
   | commandPrompt
   | commandCancelled

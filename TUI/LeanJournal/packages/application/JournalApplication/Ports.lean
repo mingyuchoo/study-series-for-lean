@@ -36,8 +36,8 @@ structure Oracle (m : Type → Type) where
 
 /-- Port to where the graph is kept, in terms of graph-relative paths and file text. -/
 structure Vault (m : Type → Type) where
-  /-- Every `.org` file of the graph as `(graph-relative path, text)`. -/
-  readGraph : m (List (String × String))
+  /-- Every readable `.org` file of the graph, plus any unreadable page or journal paths. -/
+  readGraph : m GraphLoad
   /-- Write `text` to a graph-relative path; returns an error message on failure. -/
   writeFile : String → String → m (Option String)
 

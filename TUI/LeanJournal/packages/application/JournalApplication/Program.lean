@@ -57,9 +57,11 @@ def start (ports : Ports m) (keymap : Keymap := .helix) (graph : String := "")
     (preferences : Preferences := {}) (helpExtent : HelpExtent := {}) : m Session := do
   let viewport ← ports.console.viewport
   let today ← ports.oracle.today
-  let files ← ports.vault.readGraph
+  let load ← ports.vault.readGraph
   let seed ← ports.oracle.entropy
-  return { Session.initial viewport keymap today files graph preferences helpExtent with
+  return {
+      Session.initial viewport keymap today load.files graph preferences helpExtent
+        load.skipped with
       seed := seed }
 
 /-- Load the graph and run a session until it halts. -/

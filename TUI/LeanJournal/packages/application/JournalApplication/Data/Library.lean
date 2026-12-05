@@ -1,5 +1,6 @@
 import JournalApplication.Data.Board
 import Std.Data.HashMap
+import Std.Data.HashSet
 
 namespace JournalApplication
 
@@ -42,6 +43,13 @@ def isPresent (d : Document) : Bool :=
 
 end Document
 
+/-- Result of scanning the graph on disk: readable `(graph-relative path, text)` pairs
+alongside graph-relative paths of page or journal files that could not be read. -/
+structure GraphLoad where
+  files : List (String × String) := []
+  skipped : List String := []
+  deriving Repr, BEq, DecidableEq
+
 /-- Data: every page of the graph, loaded up front so that navigation, search and
 backlinks are pure functions. Maintains hash indices by page key and block `:id:`,
 plus a sorted cache of present journal dates and a count of unsaved documents so that
@@ -56,9 +64,13 @@ structure Library where
   journalDates : Array Date := #[]
   /-- Number of documents with unsaved changes (`Document.dirty`). -/
   dirtyCount : Nat := 0
+  /-- Graph-relative paths of files on disk that could not be read. -/
+  skipped : List String := []
+  /-- Lowercased page keys of `skipped` files, protected from overwrite. -/
+  skippedKeys : Std.HashSet String := {}
 
 instance : BEq Library where
-  beq a b := a.docs == b.docs
+  beq a b := a.docs == b.docs && a.skipped == b.skipped
 
 instance : Repr Library where
   reprPrec l p := Repr.addAppParen (Std.Format.group ("Library.mk " ++ reprArg l.docs)) p
@@ -199,8 +211,9 @@ private def updateBlockIds (docs : Array Document) (byBlockId : Std.HashMap Stri
       return m
 
 /-- Build the library from `(graph-relative path, file text)` pairs; files outside the
-Logseq layout are ignored. -/
-def ofFiles (files : List (String × String)) : Library :=
+Logseq layout are ignored. Paths in `skipped` that correspond to pages are remembered so
+their unreadable files on disk are never overwritten. -/
+def ofFiles (files : List (String × String)) (skipped : List String := []) : Library :=
   Id.run do
     let mut docs : Array Document := #[]
     let mut byKey : Std.HashMap String Nat := {}
@@ -230,12 +243,22 @@ def ofFiles (files : List (String × String)) : Library :=
       if prev != some d then
         deduped := deduped.push d
         prev := some d
+    let mut skippedKeys : Std.HashSet String := {}
+    for path in skipped do
+      if let some id := PageId.ofPath? path then
+        skippedKeys := skippedKeys.insert id.key
     return {
         docs := docs
         byKey := byKey
         byBlockId := byBlockId
         journalDates := deduped
-        dirtyCount := 0 }
+        dirtyCount := 0
+        skipped := skipped
+        skippedKeys := skippedKeys }
+
+/-- Whether the file on disk for `id` could not be read when the graph was loaded. -/
+def isSkipped (l : Library) (id : PageId) : Bool :=
+  l.skippedKeys.contains id.key
 
 private def indexOf? (l : Library) (id : PageId) : Option Nat :=
   l.byKey[id.key]?
@@ -281,7 +304,8 @@ def setPage (l : Library) (id : PageId) (page : Page) : Library :=
       let byBlockId := updateBlockIds docs l.byBlockId docIdx {} page
       let journalDates := updateJournalDates docs l.journalDates docIdx id false newDoc.isPresent
       let dirtyCount := if newDoc.dirty then l.dirtyCount + 1 else l.dirtyCount
-      { docs := docs
+      { l with
+        docs := docs
         byKey := byKey
         byBlockId := byBlockId
         journalDates := journalDates
@@ -325,13 +349,14 @@ def dirtyDocs (l : Library) : Array Document :=
   if l.dirtyCount == 0 then #[] else l.docs.filter (·.dirty)
 
 /-- Re-read the graph from disk, keeping the in-memory content of unsaved pages. -/
-def refresh (l : Library) (files : List (String × String)) : Library :=
+def refresh (l : Library) (files : List (String × String)) (skipped : List String := []) :
+    Library :=
   l.dirtyDocs.foldl
     (fun acc doc =>
       match acc.indexOf? doc.id with
       | some _ => acc.setPage doc.id doc.page
       | none => acc.setPage doc.id doc.page)
-    (ofFiles files)
+    (ofFiles files skipped)
 
 end Library
 

@@ -139,6 +139,25 @@ private def colors : List Color :=
 private def bytes (codes : List Nat) : List UInt8 :=
   codes.map (·.toUInt8)
 
+private def decodeStream (raw : List UInt8) : List Key :=
+  Id.run do
+    let mut state : State := .ground
+    let mut out : Array Key := #[]
+    for b in raw do
+      match step state (.byte b) with
+      | (next, some (.key k)) =>
+        state := next
+        out := out.push k
+      | (next, _) =>
+        state := next
+    if state != .ground then
+      match step state .timeout with
+      | (_, some (.key k)) =>
+        out := out.push k
+      | _ =>
+        pure ()
+    return out.toList
+
 private def unitSuite : List (IO Bool) :=
   [assertEq "Ansi.fgCode: the SGR foreground codes" (colors.map Ansi.fgCode)
       ["30", "31", "32", "33", "34", "35", "36", "37", "90", "94", "97"],
@@ -189,7 +208,17 @@ private def unitSuite : List (IO Bool) :=
       ((bytes [28, 30, 128, 255]).map decodeSingleByte) [.unknown, .unknown, .unknown, .unknown],
     assertEq "isCsiFinal: the bytes 0x40 to 0x7E end a sequence"
       ((bytes [0x3F, 0x40, 65, 126, 127, 59, 49]).map isCsiFinal)
-      [false, true, true, true, false, false, false]]
+      [false, true, true, true, false, false, false],
+    assertEq "isCsiPayload: the bytes 0x20 to 0x3F carry CSI parameters"
+      ((bytes [0x1F, 0x20, 0x30, 0x3B, 0x3F, 0x40]).map isCsiPayload)
+      [false, true, true, true, true, false],
+    assertEq "long SGR mouse CSI sequence drains cleanly without leaking intermediate bytes"
+      (decodeStream ("\x1b[<0;120;45Ma".toUTF8.toList)) [.unknown, .char 'a'],
+    assertEq "unterminated CSI sequence beyond csiDiscardLimit recovers on subsequent text"
+      (decodeStream (([27, 91] ++ List.replicate 70 0x30 ++ [97]).map Nat.toUInt8))
+      [.unknown, .char '0', .char '0', .char '0', .char '0', .char '0', .char 'a'],
+    assertEq "malformed UTF-8 exits early without swallowing the next keypress"
+      (decodeStream (bytes [0xED, 0x61, 0x62])) [.unknown, .char 'b']]
 
 def suite : List (IO Bool) :=
   codecSuite ++ unitSuite

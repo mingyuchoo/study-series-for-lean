@@ -138,21 +138,26 @@ private def isPlanningLine (line : String) : Bool :=
 def collapsed (b : Block) : Bool :=
   b.body.any fun line => line.trimAscii == collapsedLine.toSlice
 
-private def dropEmptyDrawer : List String → List String
-  | first :: second :: rest =>
-    if first.trimAscii == ":PROPERTIES:".toSlice && second.trimAscii == ":END:".toSlice then rest
-    else first :: dropEmptyDrawer (second :: rest)
-  | lines => lines
+private def dropEmptyDrawer (lines : List String) : List String :=
+  go [] lines
+where go (acc : List String) : List String → List String
+    | first :: second :: rest =>
+      if first.trimAscii == ":PROPERTIES:".toSlice && second.trimAscii == ":END:".toSlice then
+        acc.reverseAux rest
+      else go (first :: acc) (second :: rest)
+    | rest => acc.reverseAux rest
 
 /-- Put the property line `entry` into the drawer, creating the drawer (below any
 planning lines) when the block has none. -/
-private def addProperty (entry : String) : List String → List String
-  | [] => [":PROPERTIES:", entry, ":END:"]
-  | line :: rest =>
-    if line.trimAscii == ":PROPERTIES:".toSlice then line :: entry :: rest
-    else
-      if isPlanningLine line then line :: addProperty entry rest
-      else ":PROPERTIES:" :: entry :: ":END:" :: line :: rest
+private def addProperty (entry : String) (lines : List String) : List String :=
+  go [] lines
+where go (acc : List String) : List String → List String
+    | [] => acc.reverseAux [":PROPERTIES:", entry, ":END:"]
+    | line :: rest =>
+      if line.trimAscii == ":PROPERTIES:".toSlice then acc.reverseAux (line :: entry :: rest)
+      else
+        if isPlanningLine line then go (line :: acc) rest
+        else acc.reverseAux (":PROPERTIES:" :: entry :: ":END:" :: line :: rest)
 
 /-- Fold or unfold the block by editing its properties drawer. -/
 def setCollapsed (b : Block) (value : Bool) : Block :=
@@ -190,24 +195,36 @@ def withId (b : Block) (id : String) : Block :=
 private def isDrawerStart (s : String.Slice) : Bool :=
   s.utf8ByteSize > 2 && s.startsWith ":" && s.endsWith ":" && !s.contains ' '
 
-private def displayLines : List String → Bool → Bool → List String
-  | [], _, _ => []
-  | line :: rest, inDrawer, inBlock =>
-    let text := line.trimAscii
-    if inBlock then
-      line :: displayLines rest false (!(text.take 6).eqIgnoreAsciiCase "#+end_".toSlice)
-    else
-      if inDrawer then displayLines rest (!text.eqIgnoreAsciiCase ":END:".toSlice) false
+private def displayLines (lines : List String) : List String :=
+  Id.run do
+    let mut out : Array String := #[]
+    let mut inDrawer := false
+    let mut inBlock := false
+    for line in lines do
+      let text := line.trimAscii
+      if inBlock then
+        out := out.push line
+        inDrawer := false
+        inBlock := !(text.take 6).eqIgnoreAsciiCase "#+end_".toSlice
+      else if inDrawer then
+        inDrawer := !text.eqIgnoreAsciiCase ":END:".toSlice
+        inBlock := false
+      else if text.isEmpty then
+        inDrawer := false
+        inBlock := false
+      else if isDrawerStart text then
+        inDrawer := true
+        inBlock := false
       else
-        if text.isEmpty then displayLines rest false false
-        else
-          if isDrawerStart text then displayLines rest true false
-          else line :: displayLines rest false ((text.take 8).eqIgnoreAsciiCase "#+begin_".toSlice)
+        out := out.push line
+        inDrawer := false
+        inBlock := (text.take 8).eqIgnoreAsciiCase "#+begin_".toSlice
+    return out.toList
 
 /-- Body lines worth showing: drawers and blank lines are left out, except inside
 `#+BEGIN_…` blocks, which are kept line for line. -/
 def displayBody (b : Block) : List String :=
-  displayLines b.body false false
+  displayLines b.body
 
 /-! ### Planning (`SCHEDULED:` / `DEADLINE:`) -/
 
@@ -230,16 +247,19 @@ def planned? (b : Block) (kind : Planning) : Option Date :=
       else none
 
 /-- Rewrite the first line carrying a `kind` timestamp; `none` when no line has one. -/
-private def replan (kind : Planning) (stamp : String) : List String → Option (List String)
-  | [] => none
-  | line :: rest =>
-    let chars := line.toList
-    match Text.findSub chars (planningPrefix kind) with
-    | some idx =>
-      let after := ((chars.drop idx).dropWhile (· != '>')).drop 1
-      let updated := (String.ofList (chars.take idx ++ stamp.toList ++ after)).trimAscii.toString
-      some (if updated.isEmpty then rest else updated :: rest)
-    | none => (replan kind stamp rest).map (line :: ·)
+private def replan (kind : Planning) (stamp : String) (lines : List String) :
+    Option (List String) :=
+  go (planningPrefix kind) [] lines
+where go (prefixChars : List Char) (acc : List String) : List String → Option (List String)
+    | [] => none
+    | line :: rest =>
+      let chars := line.toList
+      match Text.findSub chars prefixChars with
+      | some idx =>
+        let after := ((chars.drop idx).dropWhile (· != '>')).drop 1
+        let updated := (String.ofList (chars.take idx ++ stamp.toList ++ after)).trimAscii.toString
+        some (acc.reverseAux (if updated.isEmpty then rest else updated :: rest))
+      | none => go prefixChars (line :: acc) rest
 
 /-- Set (or with `none`, remove) the block's planning timestamp of the given kind. -/
 def plan (b : Block) (kind : Planning) (date : Option Date) : Block :=

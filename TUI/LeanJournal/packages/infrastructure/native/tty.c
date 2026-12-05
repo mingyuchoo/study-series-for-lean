@@ -12,6 +12,8 @@ static struct termios g_orig_termios;
 static struct sigaction g_orig_sigwinch;
 static struct sigaction g_orig_sigterm;
 static struct sigaction g_orig_sighup;
+static struct sigaction g_orig_sigint;
+static struct sigaction g_orig_sigpipe;
 static int g_raw_enabled = 0;
 static int g_signals_installed = 0;
 static int g_atexit_registered = 0;
@@ -23,9 +25,14 @@ static void restore_terminal_atexit(void) {
     sigaction(SIGWINCH, &g_orig_sigwinch, NULL);
     sigaction(SIGTERM, &g_orig_sigterm, NULL);
     sigaction(SIGHUP, &g_orig_sighup, NULL);
+    sigaction(SIGINT, &g_orig_sigint, NULL);
+    sigaction(SIGPIPE, &g_orig_sigpipe, NULL);
     g_signals_installed = 0;
   }
   if (g_raw_enabled) {
+    static const char k_leave_seq[] = "\x1b[0m\x1b[?25h\x1b[?1049l";
+    ssize_t ignored = write(STDOUT_FILENO, k_leave_seq, sizeof(k_leave_seq) - 1);
+    (void)ignored;
     tcsetattr(STDIN_FILENO, TCSAFLUSH, &g_orig_termios);
     g_raw_enabled = 0;
   }
@@ -85,6 +92,13 @@ LEAN_EXPORT lean_obj_res lean_tty_enable_raw(void) {
   term_sa.sa_flags = 0;
   sigaction(SIGTERM, &term_sa, &g_orig_sigterm);
   sigaction(SIGHUP, &term_sa, &g_orig_sighup);
+  sigaction(SIGINT, &term_sa, &g_orig_sigint);
+
+  struct sigaction pipe_sa = {0};
+  pipe_sa.sa_handler = SIG_IGN;
+  sigemptyset(&pipe_sa.sa_mask);
+  pipe_sa.sa_flags = 0;
+  sigaction(SIGPIPE, &pipe_sa, &g_orig_sigpipe);
 
   g_signals_installed = 1;
   g_raw_enabled = 1;

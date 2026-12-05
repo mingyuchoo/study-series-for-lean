@@ -17,8 +17,20 @@
  * through its descriptor, so what is checked is what is read or replaced. */
 
 static lean_obj_res fs_error(const char *what, int errnum) {
+  char errbuf[128];
+  const char *errstr = "unknown error";
+#if defined(__GLIBC__) && defined(_GNU_SOURCE)
+  const char *res = strerror_r(errnum, errbuf, sizeof errbuf);
+  if (res != NULL) {
+    errstr = res;
+  }
+#else
+  if (strerror_r(errnum, errbuf, sizeof errbuf) == 0) {
+    errstr = errbuf;
+  }
+#endif
   char message[256];
-  snprintf(message, sizeof message, "%s: %s", what, strerror(errnum));
+  snprintf(message, sizeof message, "%s: %s", what, errstr);
   return lean_io_result_mk_error(lean_mk_io_user_error(lean_mk_string(message)));
 }
 

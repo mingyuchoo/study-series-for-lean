@@ -495,6 +495,26 @@ private def pageSuite : List (IO Bool) :=
     assertEq "Page.toggleFold: a block without children" (page.toggleFold 0) none,
     assertEq "Page.toggleFold: past the end" (page.toggleFold 9) none]
 
+private def stackStressSuite : List (IO Bool) :=
+  -- 150,000-line body would overflow the default 8 MiB stack if any of these were non-tail recursive.
+  let longBody : List String := List.replicate 150000 "plain line"
+  let drawerAtEnd : Block :=
+    { title := "deep", body := longBody ++ [":PROPERTIES:", ":collapsed: true", ":END:"] }
+  let planningAtEnd : Block :=
+    { title := "deep", body := longBody ++ ["SCHEDULED: <2026-12-03 Thu>"] }
+  let planningPrefix : Block :=
+    { title := "deep", body := List.replicate 150000 "CLOSED: [2026-12-01 Tue]" }
+  [assertEq "Block.displayBody handles a 150,000-line body without stack overflow"
+      drawerAtEnd.displayBody.length 150000,
+    assertEq "Markup.body handles 150,000 lines without stack overflow"
+      (Markup.body longBody).length 150000,
+    assertEq "Block.setCollapsed unfolds a 150,000-line body without stack overflow"
+      (drawerAtEnd.setCollapsed false).body.length 150000,
+    assertEq "Block.setCollapsed folds after 150,000 planning lines without stack overflow"
+      (planningPrefix.setCollapsed true).body.length 150003,
+    assertEq "Block.plan updates a timestamp after 150,000 lines without stack overflow"
+      (planningAtEnd.plan .scheduled (some today.next)).body.length 150001]
+
 def suite : List (IO Bool) :=
   dateSuite ++ orgSuite ++ outlineSuite ++ pageIdSuite ++ markupSuite ++ blockRefSuite ++
     textSuite ++
@@ -502,6 +522,7 @@ def suite : List (IO Bool) :=
     calendarSuite ++
     layoutSuite ++
     linkSuite ++
-    pageSuite
+    pageSuite ++
+    stackStressSuite
 
 end Tests.DomainSpec

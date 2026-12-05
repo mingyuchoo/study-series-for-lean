@@ -132,23 +132,23 @@ def agenda (library : Library) (today : Date) : Results :=
 def journalDays (library : Library) (extra : List Date) : List Date :=
   if extra.isEmpty then library.journalDates.toList
   else
-    let sortedExtra := dedup (extra.mergeSort fun a b => a.toNat ≥ b.toNat)
-    mergeDesc sortedExtra library.journalDates.toList
+    let sortedExtra := dedup [] (extra.mergeSort fun a b => a.toNat ≥ b.toNat)
+    mergeDesc [] sortedExtra library.journalDates.toList
 where
   /-- Drop repeated days. Equal days sort next to each other, so one pass is enough. -/
-  dedup : List Date → List Date
+  dedup (acc : List Date) : List Date → List Date
     | first :: second :: rest =>
-      if first == second then dedup (second :: rest) else first :: dedup (second :: rest)
-    | days => days
+      if first == second then dedup acc (second :: rest) else dedup (first :: acc) (second :: rest)
+    | days => acc.reverseAux days
   /-- Merge two newest-first deduplicated lists of dates. -/
-  mergeDesc : List Date → List Date → List Date
-    | [], ys => ys
-    | xs, [] => xs
+  mergeDesc (acc : List Date) : List Date → List Date → List Date
+    | [], ys => acc.reverseAux ys
+    | xs, [] => acc.reverseAux xs
     | x :: xs, y :: ys =>
       let xn := x.toNat
       let yn := y.toNat
-      if xn > yn then x :: mergeDesc xs (y :: ys)
-      else if yn > xn then y :: mergeDesc (x :: xs) ys else x :: mergeDesc xs ys
+      if xn > yn then mergeDesc (x :: acc) xs (y :: ys)
+      else if yn > xn then mergeDesc (y :: acc) (x :: xs) ys else mergeDesc (x :: acc) xs ys
 
 /-- The day next to `date` in `days` (newest first), on its earlier or its later side. -/
 def neighbourDay? (days : List Date) (date : Date) : Date.Course → Option Date

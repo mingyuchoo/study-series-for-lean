@@ -128,24 +128,26 @@ theorem normalize_valid (s : Session) : s.normalize.Valid :=
 /-- Open today's journal from the files of the graph. -/
 def initial (viewport : Viewport := {}) (keymap : Keymap := .helix) (today : Date := default)
     (files : List (String × String) := []) (graph : String := "") (preferences : Preferences := {})
-    (helpExtent : HelpExtent := {}) : Session :=
-  let library := Library.ofFiles files
+    (helpExtent : HelpExtent := {}) (skipped : List String := []) : Session :=
+  let library := Library.ofFiles files skipped
   let doc := library.get (.journal today)
+  let notice : Notice :=
+    if skipped.isEmpty then .welcome today else .loadedWithSkipped skipped.length
   ({    today := today
         graph := graph
         library := library
         current := doc.id
         board := { page := doc.page }
         dialogue := .browsing keymap
-        notice := .welcome today
+        notice := notice
         viewport := viewport
         preferences := preferences
         helpExtent := helpExtent } : Session).normalize
 
 theorem initial_valid (viewport : Viewport) (keymap : Keymap) (today : Date)
     (files : List (String × String)) (graph : String) (preferences : Preferences)
-    (helpExtent : HelpExtent) :
-    (initial viewport keymap today files graph preferences helpExtent).Valid :=
+    (helpExtent : HelpExtent) (skipped : List String := []) :
+    (initial viewport keymap today files graph preferences helpExtent skipped).Valid :=
   normalize_valid _
 
 /-! ### Small state updates -/

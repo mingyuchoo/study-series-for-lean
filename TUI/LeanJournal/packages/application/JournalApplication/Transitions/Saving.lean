@@ -8,27 +8,45 @@ open JournalDomain
 
 namespace Session
 
-/-- Ask for the current page to be written, if it has unsaved changes. -/
+/-- Ask for the current page to be written, if it has unsaved changes. Refuses to overwrite
+a page whose file on disk could not be read. -/
 def save (s : Session) : Session :=
-  match s.publication.draft? s.current with
-  | some doc => (s.request (.write doc.id doc.page)).say (.saving doc.id)
-  | none => s.say .nothingToSave
+  if s.library.isSkipped s.current then s.say (.saveBlocked s.current)
+  else
+    match s.publication.draft? s.current with
+    | some doc => (s.request (.write doc.id doc.page)).say (.saving doc.id)
+    | none => s.say .nothingToSave
 
-/-- Ask for every page with unsaved changes to be written. -/
+/-- Ask for every writable page with unsaved changes to be written. Pages whose existing
+file on disk could not be read are never overwritten. -/
 def saveAll (s : Session) : Session :=
   let docs := s.dirtyDocs
-  if docs.isEmpty then s.say .nothingToSave
+  let writable := docs.filter fun doc => !s.library.isSkipped doc.id
+  let blocked := docs.filter fun doc => s.library.isSkipped doc.id
+  if writable.isEmpty then
+    match blocked[0]? with
+    | some doc => s.say (.saveBlocked doc.id)
+    | none => s.say .nothingToSave
   else
-    (docs.foldl (fun acc doc => acc.request (.write doc.id doc.page)) s).say (.savingAll docs.size)
+    let queued := writable.foldl (fun acc doc => acc.request (.write doc.id doc.page)) s
+    match blocked[0]? with
+    | some doc => queued.say (.saveBlocked doc.id)
+    | none => queued.say (.savingAll writable.size)
 
 /-- Quit, unless that would lose unsaved changes. -/
 def requestQuit (s : Session) : AppState :=
   let count := s.dirtyDocs.size
   if count == 0 then .halted else s.browse.say (.unsaved count)
 
-/-- Save everything, then quit once the writes have succeeded. -/
+/-- Save everything, then quit once the writes have succeeded. Refuses to quit when any
+unsaved page is blocked from overwriting an unreadable file on disk. -/
 def saveAndQuit (s : Session) : AppState :=
-  if s.dirtyDocs.isEmpty then .halted else .closing s.saveAll
+  let docs := s.dirtyDocs
+  if docs.isEmpty then .halted
+  else
+    match docs.find? fun doc => s.library.isSkipped doc.id with
+    | some doc => .running (s.say (.saveBlocked doc.id))
+    | none => .closing s.saveAll
 
 /-- A write finished: record what is on disk now, or report the failure. -/
 def onWritten (s : Session) (id : PageId) (page : Page) (error : Option String) : Session :=
@@ -49,17 +67,20 @@ def onClosingWrite (s : Session) (id : PageId) (page : Page) (error : Option Str
     else if next.dirtyDocs.isEmpty then .halted else .running next
 
 /-- The graph was read again: adopt it, keeping pages with unsaved changes as they are. -/
-def onScanned (s : Session) (files : List (String × String)) : Session :=
-  let library := s.sync.library.refresh files
+def onScanned (s : Session) (load : GraphLoad) : Session :=
+  let library := s.sync.library.refresh load.files load.skipped
   let doc := library.get s.current
   let reloaded : Session := { s with library := library }
-  if doc.page == s.board.page then reloaded.say (.reloaded files.length)
+  let updated : Session :=
+    if doc.page == s.board.page then reloaded
+    else
+      { reloaded with
+        board := { page := doc.page, selected := s.board.selected }
+        history := {} }
+  if !load.skipped.isEmpty then updated.say (.loadedWithSkipped load.skipped.length)
   else
-    ({ reloaded with
-            board := { page := doc.page, selected := s.board.selected }
-            history := {} } :
-          Session).say
-      (.reloadedChanged files.length doc.id)
+    if doc.page == s.board.page then updated.say (.reloaded load.files.length)
+    else updated.say (.reloadedChanged load.files.length doc.id)
 
 end Session
 

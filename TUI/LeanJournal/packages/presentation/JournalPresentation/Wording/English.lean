@@ -183,6 +183,8 @@ def notice (keymap : Keymap) : Notice → String
   | .reloading => "Reloading graph…"
   | .reloaded files => s!"Reloaded {files} file(s)"
   | .reloadedChanged files page => s!"Reloaded {files} file(s); {page.title} changed on disk"
+  | .loadedWithSkipped count => s!"Skipped {count} unreadable file(s) — protected from overwrite"
+  | .saveBlocked page => s!"Cannot save {page.title}: existing file on disk could not be read"
   | .commandPrompt =>
     match keymap with
     | .helix => "Command (:w :q :page <name> :search <text> :agenda :backlinks :help)"

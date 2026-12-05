@@ -74,6 +74,15 @@ private def localeSuite : List (IO Bool) :=
       (Wording.notice .korean .helix (.saveFailed (.journal today) "disk full"),
         Wording.report .korean (.deleted "milk" 2 .keep), Wording.report .korean (.added ""))
       ("저장 실패 (journals/2026_12_03.org): disk full", "블록 2개 삭제(복사됨): milk", "추가: (빈 블록)"),
+    assertEq "wording of skipped-file and save-blocked notices in English and Korean"
+      (Wording.notice .english .helix (.loadedWithSkipped 2),
+        Wording.notice .korean .helix (.loadedWithSkipped 2),
+        Wording.notice .english .helix (.saveBlocked (.named "Broken")),
+        Wording.notice .korean .helix (.saveBlocked (.named "Broken")))
+      ("Skipped 2 unreadable file(s) — protected from overwrite",
+        "읽지 못한 파일 2개를 건너뛰었습니다 — 덮어쓰기에서 보호됩니다",
+        "Cannot save Broken: existing file on disk could not be read",
+        "Broken 저장 거부: 디스크의 기존 파일을 읽지 못했습니다"),
     assertEq "wording of a page index entry follows the language"
       (Wording.hit .english { page := .journal today, label := .entry true },
         Wording.hit .korean { page := .journal today, label := .entry true })
