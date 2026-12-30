@@ -13,6 +13,10 @@ example : AppState.initial.Valid :=
 example (s : AppState) (h : s.Valid) (msg : Msg) : (update s msg).Valid :=
   update_valid h msg
 
+/-- Compile-time proof: a deleted task is gone, so requests for it get a 404. -/
+example (s : AppState) (id : Nat) : (update s (.delete id)).contains id = false := by
+  simp [← Bool.not_eq_true, AppState.contains_iff, mem_update_delete]
+
 private def assertEq [BEq α] [ToString α] (name : String) (actual expected : α) : IO Bool := do
   if actual == expected then
     IO.println s!"[PASS] {name}"
@@ -49,19 +53,20 @@ private def assertHttp (web : WebHandler) (name method path body status : String
 
 def main : IO UInt32 := do
   let s0 := AppState.initial
-  let sAdded := update s0 (.add "Hi")
-  let sReused := update (update sAdded (.delete 5)) (.add "Again")
-  let hostile := update {} (.add "<script>\"'&")
+  let sAdded := update s0 (.add ⟨"Hi", by decide, by decide⟩)
+  let sReused := update (update sAdded (.delete 5)) (.add ⟨"Again", by decide, by decide⟩)
+  let hostile := update {} (.add ⟨"<script>\"'&", by decide, by decide⟩)
   let web ← WebHandler.new
   let results ←
     [assertEq "initial task count" s0.items.length 4, assertEq "initial done count" s0.doneCount 1,
             assertEq "toggle first item off" (update s0 (.toggle 1)).doneCount 0,
-            assertEq "add appends a task" (sAdded.items.map (·.title)).getLast! "Hi",
+            assertEq "add appends a task" (sAdded.items.map (·.title.val)).getLast! "Hi",
             assertEq "delete removes the task" (update s0 (.delete 2)).items.length 3,
             assertEq "deleted ids are not reused" (sReused.items.map (·.id)) [1, 2, 3, 4, 6],
-            assertEq "title is trimmed" (normalizeTitle? "  Hi ") (some "Hi"),
-            assertEq "blank title is rejected" (normalizeTitle? "   ") none,
-            assertEq "overlong title is rejected" (normalizeTitle? ("".pushn 'a' 61)) none,
+            assertEq "title is trimmed" ((normalizeTitle? "  Hi ").map (·.val)) (some "Hi"),
+            assertEq "blank title is rejected" ((normalizeTitle? "   ").map (·.val)) none,
+            assertEq "overlong title is rejected" ((normalizeTitle? ("".pushn 'a' 61)).map (·.val))
+              none,
             assertTrue "page escapes task titles"
               ((renderPage hostile).contains "<span>&lt;script&gt;&quot;&#39;&amp;</span>"),
             assertRoute "route GET /" (route .get [""]) .index,

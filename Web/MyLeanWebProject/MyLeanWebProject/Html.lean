@@ -15,6 +15,36 @@ def escape (s : String) : String :=
     | '\'' => acc ++ "&#39;"
     | _ => acc.push c
 
+/-- A character that cannot open a tag or terminate a quoted attribute. -/
+def SafeChar (c : Char) : Prop :=
+  c ≠ '<' ∧ c ≠ '>' ∧ c ≠ '"' ∧ c ≠ '\''
+
+/-- Escaped text never contains a character that could break out of its HTML context. -/
+theorem escape_safe (s : String) : ∀ c ∈ (escape s).toList, SafeChar c := by
+  unfold escape
+  rw [String.foldl_eq_foldl_toList]
+  generalize hAcc : "" = acc
+  have h : ∀ c ∈ acc.toList, SafeChar c := by simp [← hAcc]
+  clear hAcc
+  induction s.toList generalizing acc with
+  | nil => simpa using h
+  | cons x xs ih =>
+    rw [List.foldl_cons]
+    apply ih
+    intro c hc
+    split at hc
+    case h_6 =>
+      simp only [String.toList_push, List.mem_append, List.mem_singleton] at hc
+      rcases hc with hc | rfl
+      · exact h c hc
+      · refine ⟨?_, ?_, ?_, ?_⟩ <;> (intro e; simp_all)
+    all_goals
+      simp only [String.toList_append, List.mem_append] at hc
+      rcases hc with hc | hc
+      · exact h c hc
+      · simp at hc
+        rcases hc with rfl | rfl | rfl | rfl | rfl | rfl <;> simp [SafeChar]
+
 private def style : String :=
   "body{font-family:system-ui,sans-serif;max-width:40rem;margin:2rem auto;padding:0 1rem;" ++
     "color-scheme:light dark}" ++
@@ -26,7 +56,7 @@ private def style : String :=
     "button,input{font:inherit;padding:.25rem .6rem}"
 
 private def renderItem (item : TaskItem) : String :=
-  let title := escape item.title
+  let title := escape item.title.val
   let cls := if item.done then " class=\"done\"" else ""
   let mark := if item.done then "☑" else "☐"
   let action := if item.done then "Reopen" else "Complete"

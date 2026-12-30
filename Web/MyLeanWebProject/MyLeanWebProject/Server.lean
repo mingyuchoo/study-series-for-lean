@@ -30,6 +30,43 @@ def route (method : Method) (path : List String) : Route :=
     | _, _ => .notFound
   | _ => .notFound
 
+/-- Only `POST` requests can reach a state-changing route. -/
+theorem route_mutating_post {method : Method} {path : List String} {id : Nat}
+    (h :
+      route method path = .add ∨ route method path = .toggle id ∨ route method path = .delete id) :
+    (method == .post) = true := by
+  unfold route at h
+  cases hm : (method == Method.post)
+  · exfalso
+    simp only [hm] at h
+    split at h
+    · split at h <;> simp at h
+    · simp at h
+    · split at h <;> simp at h
+    · simp at h
+  · rfl
+
+private theorem repr_isEmpty (id : Nat) : id.repr.isEmpty = false := by
+  cases h : id.repr.isEmpty
+  · rfl
+  · have hParse := Nat.toNat?_repr id
+    rw [String.isEmpty_iff.mp h, show "".toNat? = none by cbv] at hParse
+    cases hParse
+
+/-- The toggle URL rendered for a task routes back to that same task. -/
+theorem route_toggle (id : Nat) : route .post ["tasks", toString id, "toggle"] = .toggle id := by
+  have hTasks : "tasks".isEmpty = false := by decide
+  have hToggle : "toggle".isEmpty = false := by decide
+  have hPost : (Method.post == Method.post) = true := by decide
+  simp [route, List.filter, repr_isEmpty, hTasks, hToggle, hPost, Nat.toNat?_repr]
+
+/-- The delete URL rendered for a task routes back to that same task. -/
+theorem route_delete (id : Nat) : route .post ["tasks", toString id, "delete"] = .delete id := by
+  have hTasks : "tasks".isEmpty = false := by decide
+  have hDelete : "delete".isEmpty = false := by decide
+  have hPost : (Method.post == Method.post) = true := by decide
+  simp [route, List.filter, repr_isEmpty, hTasks, hDelete, hPost, Nat.toNat?_repr]
+
 /-- Look up a field in an `application/x-www-form-urlencoded` body. -/
 def formField? (body name : String) : Option String :=
   (body.splitOn "&").findSome? fun pair => do
@@ -43,9 +80,9 @@ def formField? (body name : String) : Option String :=
 def config : Config :=
   { maxBodySize := 4096 }
 
-/-- Request handler holding the shared in-memory state. -/
+/-- Request handler holding the shared in-memory state, which is valid by construction. -/
 structure WebHandler where
-  state : Std.Mutex AppState
+  state : Std.Mutex ValidState
 
 private def errorPage (status : Status) (message : String) : Async (Response Body.Full) :=
   Response.withStatus status |>.text message
@@ -58,8 +95,8 @@ private def modifyTask (self : WebHandler) (id : Nat) (msg : Msg) : Async (Respo
   let found ←
     self.state.atomically do
         let s ← get
-        if s.contains id then
-          set (update s msg)
+        if s.val.contains id then
+          set (s.update msg)
           return true
         return false
   if found then
@@ -73,12 +110,12 @@ def WebHandler.handle (self : WebHandler) (req : Request Body.Stream) :
   match route req.line.method req.line.uri.path.toDecodedSegments.toList with
   | .index =>
     let s ← self.state.atomically get
-    Response.ok |>.html (Html.renderPage s)
+    Response.ok |>.html (Html.renderPage s.val)
   | .add =>
     let bytes : ByteArray ← req.body.readAll
     match (String.fromUTF8? bytes).bind (formField? · "title") |>.bind normalizeTitle? with
     | some title =>
-      self.state.atomically (modify (update · (.add title)))
+      self.state.atomically (modify (·.update (.add title)))
       redirectHome
     | none =>
       errorPage .badRequest s!"Title must be 1 to {maxTitleLength} characters"
@@ -98,7 +135,7 @@ instance : Http.Server.Handler WebHandler where
 
 /-- Create a handler with the starter tasks. -/
 def WebHandler.new : BaseIO WebHandler :=
-  return { state := ← Std.Mutex.new AppState.initial }
+  return { state := ← Std.Mutex.new ValidState.initial }
 
 /-- Start the Web service and block until it shuts down. -/
 def run (host : Net.IPv4Addr) (port : UInt16) : IO Unit :=
